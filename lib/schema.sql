@@ -252,3 +252,12 @@ create table if not exists bills (
   primary key (account_id, merchant, currency),
   check (status <> 'set' or (amount_cents is not null and next_on is not null))
 );
+-- How many months apart the bill comes.
+alter table bills add column if not exists every int not null default 1 check (every in (1, 2, 3, 6, 12));
+
+-- Bills the AI expects: [{ merchant, every, why }]. Dates and amounts are worked out from the payments.
+create table if not exists bill_guesses (
+  account_id uuid primary key references accounts(id) on delete cascade,
+  guesses jsonb not null,
+  created_at timestamptz not null default now()
+);

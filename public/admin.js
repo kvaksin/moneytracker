@@ -2,7 +2,7 @@
 // It only ever receives account data and counts, never anyone's payments or categories.
 import { LANG, LOCALE, setLang, tr, T } from './i18n.js';
 import { lastMonths, monthlyIncome, received } from './crm.js';
-import { $, CURRENCIES, addPersonSheet, api, attempt, esc, head, iso, langMenu, monthName, nameField, on, onSubmit, openSheet, ownPassword, passwordField, personSheet, saveCsv, sheet, shortDate, sum, toast, today } from './ui.js';
+import { $, CURRENCIES, addPersonSheet, api, attempt, esc, head, iso, langMenu, monthName, nameField, on, onSubmit, openSheet, ownPassword, passwordField, personSheet, saveCsv, sheet, shortDate, sum, themeMenu, toast, today } from './ui.js';
 
 const app = $('#app');
 const S = { accounts: null, usage: [], ai: null, stripe: null, crm: null, requests: [], stage: 'all', find: '', show: 'all', sort: 'name', down: false };
@@ -23,7 +23,7 @@ function render() {
   const now = view(), link = (id, label) => `<a href="#${id}" ${now === id ? 'aria-current="page"' : ''}>${label}</a>`;
   app.innerHTML = tr`<main class="admin">${brand(tr`<nav class="admin-nav" aria-label="Admin">${link('tenants', tr`Tenants`)}${link('crm', tr`CRM`)}${link('ai', tr`AI`)}${link('payments', tr`Payments`)}${link('requests', S.requests.some((x) => x.status === 'new') ? tr`Requests (${S.requests.filter((x) => x.status === 'new').length})` : tr`Requests`)}</nav><a class="link small" href="/">Back to the app</a>`)}
     ${VIEWS[now]()}
-    <footer class="row small soft">${langMenu('up')}<span class="grow"></span><button class="link" id="logout">Log out</button></footer></main>`;
+    <footer class="row small soft">${langMenu('up')}${themeMenu('up')}<span class="grow"></span><button class="link" id="logout">Log out</button></footer></main>`;
   wire[now]?.();
   $('#logout').onclick = logOut;
 }
@@ -301,7 +301,7 @@ function customerSheet(a) {
 }
 
 /* ---------- AI use ---------- */
-const FEATURES = { chat: tr`💬 Chat`, advice: tr`✨ Advice`, analysis: tr`📊 Analyses`, sort: tr`🪄 Sorting`, scan: tr`📷 Bill scanner` };
+const FEATURES = { chat: tr`💬 Chat`, advice: tr`✨ Advice`, analysis: tr`📊 Analyses`, sort: tr`🪄 Sorting`, scan: tr`📷 Bill scanner`, bills: tr`🔮 Bill predictions` };
 const byFeature = (rows) => Object.entries(rows.reduce((o, x) => { const f = (o[x.feature] ??= { requests: 0, tokens: 0, cost: 0 }); f.requests += x.requests; f.tokens += x.tokens; f.cost += x.cost; return o; }, {})).sort((a, b) => b[1].cost - a[1].cost);
 function aiCharts(rows) {
   if (!rows.length) return tr`<p class="small soft">Nothing in the last 30 days.</p>`;

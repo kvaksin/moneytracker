@@ -163,7 +163,7 @@ a.btn { display: inline-grid; place-items: center; text-decoration: none; }
 footer .langs.up { display: none; } .admin footer .langs.up { display: block; }
 .home footer { border-top: 1px solid var(--line); padding-top: 16px; }
 @media (min-width: 800px) { .landing { padding-top: 32px; } .home { gap: 96px; } .home .hero { grid-template-columns: 1.25fr 1fr; gap: 64px; padding-top: 24px; } .steps { grid-template-columns: repeat(3, 1fr); gap: 32px; } .steps li { padding: 48px 0 0; } }
-@media (max-width: 560px) { .home .brand .langs { display: none; } footer .langs.up { display: inline-block; margin-top: 16px; } }
+@media (max-width: 640px) { .home .brand .langs { display: none; } footer .langs.up { display: inline-block; margin-top: 16px; } }
 @media (max-width: 480px) { .compare { font-size: .875rem; } .compare :is(th, td) { padding: 10px 6px; } .compare thead span { font-size: .8125rem; } .compare thead :nth-child(n+2):is(th) { width: 29%; } }
 
 #toast { position: fixed; left: 50%; bottom: calc(92px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--ink); color: var(--bg); border-radius: 12px; padding: 12px 16px; display: none; gap: 16px; width: max-content; max-width: calc(100vw - 32px); z-index: 5; }
@@ -290,15 +290,16 @@ textarea { font: inherit; font-size: 16px; color: inherit; width: 100%; padding:
 .langs summary, .langs button { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 14px; border-radius: 12px; cursor: pointer; white-space: nowrap; } .langs summary { list-style: none; text-decoration: none; background: var(--fill); font-weight: 600; } .langs summary::-webkit-details-marker { display: none; }
 .langs > div { position: absolute; z-index: 4; top: calc(100% + 6px); left: 0; min-width: 100%; padding: 4px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); box-shadow: 0 8px 24px rgb(0 0 0 / .16); } .langs.up > div { top: auto; bottom: calc(100% + 6px); } .brand .langs > div { left: auto; right: 0; }
 .langs button { width: 100%; } .langs button:hover, .langs [aria-current] { background: var(--fill); } .langs [aria-current] { font-weight: 600; }
+.look { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; } .brand .looks { margin-left: 0; } footer .looks { margin-left: 8px; }
 .flag { width: 21px; height: 14px; border-radius: 3px; flex: none; box-shadow: 0 0 0 1px rgb(0 0 0 / .15); }
 
 /* header of the logged-in app */
 .topbar { max-width: 640px; margin: 0 auto; padding: calc(12px + env(safe-area-inset-top)) 16px 0; } .topbar .logo { display: flex; gap: 10px; align-items: center; } .topbar + main { padding-top: 16px; } .acting ~ .topbar { padding-top: 12px; }
-@media (max-width: 480px) { .topbar { gap: 8px; } .topbar .btn { padding: 0 12px; font-size: .875rem; } .topbar .langs summary span:not(.hide, [aria-hidden]) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
+@media (max-width: 480px) { .topbar { gap: 8px; } .topbar .logo { width: 32px; gap: 0; font-size: 0; } .topbar .btn { padding: 0 12px; font-size: .875rem; } .brand .langs summary span:not(.hide, [aria-hidden]) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
 
 /* reports */
 .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; } .key { display: inline-block; width: 16px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
-.tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; } .tiles b { display: block; font-size: 1.375rem; }
+.averages { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; } .averages b { display: block; font-size: 1.375rem; }
 .app .top:has([data-span]) { display: grid; gap: 12px; }
 .chart { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 10px; font-size: .75rem; color: var(--soft); padding-top: 8px; }
 .chart .axis { position: relative; min-width: 44px; height: 170px; } .chart .axis span { position: absolute; right: 0; transform: translateY(50%); white-space: nowrap; }
@@ -337,7 +338,7 @@ textarea { font: inherit; font-size: 16px; color: inherit; width: 100%; padding:
   .app .summary { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); align-items: center; gap: 32px; } .app .summary .stats b { font-size: 1.375rem; }
   .app .split { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 20px; align-items: start; }
   .app .split > div { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); }
-  .app .split.even { grid-template-columns: repeat(2, minmax(0, 1fr)); } .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); } .chart :is(.axis, .plot) { height: 220px; } .app .top:has([data-span]) { display: flex; } .app .top .seg:has([data-span]) { min-width: 330px; }
+  .app .split.even { grid-template-columns: repeat(2, minmax(0, 1fr)); } .averages { grid-template-columns: repeat(4, minmax(0, 1fr)); } .chart :is(.axis, .plot) { height: 220px; } .app .top:has([data-span]) { display: flex; } .app .top .seg:has([data-span]) { min-width: 330px; }
   .app .trend .cols { height: 150px; } .app .trend .cols i { width: 22px; }
 
   /* activity: one line per payment, categories beside it */

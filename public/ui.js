@@ -83,9 +83,25 @@ const flag = (id) => `<svg class="flag" viewBox="0 0 18 12" aria-hidden="true">$
 /** Language choice: a menu that shows the flag and name in use. Give `up` where there is no room below it. */
 export const langMenu = (place = '') => `<details class="langs ${place}"><summary>${tr`<span class="hide">Language</span>`}${flag(LANG)}<span>${LANGUAGES[LANG]}</span><span aria-hidden="true">▾</span></summary>
   <div>${Object.entries(LANGUAGES).map(([id, name]) => `<button type="button" data-lang="${id}" lang="${id}" ${id === LANG ? 'aria-current="true"' : ''}>${flag(id)}<span>${name}</span></button>`).join('')}</div></details>`;
-/** Light or dark, kept in this browser by theme.js. */
-export const themeCard = () => { const now = document.documentElement.dataset.theme ?? '';
-  return tr`<section class="card"><h2>Appearance</h2><div class="seg" role="group" aria-label="Appearance">${[['', tr`System`], ['light', tr`Light`], ['dark', tr`Dark`]].map(([id, name]) => `<button type="button" data-theme-choice="${id}" aria-pressed="${id === now}">${name}</button>`).join('')}</div><p class="soft small">System follows your device. The choice is kept on this device only.</p></section>`; };
+const LOOKS = {
+  '': [() => tr`System`, '<circle cx="12" cy="12" r="8"/><path fill="currentColor" d="M12 4a8 8 0 0 1 0 16z"/>'],
+  light: [() => tr`Light`, '<circle cx="12" cy="12" r="4"/><path d="M12 3v2m0 14v2M3 12h2m14 0h2M5.6 5.6 7 7m10 10 1.4 1.4m0-12.8L17 7M7 17l-1.4 1.4"/>'],
+  dark: [() => tr`Dark`, '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>'],
+};
+const look = (id) => `<svg class="look" viewBox="0 0 24 24" aria-hidden="true">${LOOKS[id][1]}</svg>`;
+const themeParts = () => { const now = document.documentElement.dataset.theme ?? '';
+  return tr`<summary title="Appearance"><span class="hide">Appearance: ${LOOKS[now][0]()}</span>${look(now)}<span aria-hidden="true">▾</span></summary>
+    <div>${Object.keys(LOOKS).map((id) => `<button type="button" data-theme-choice="${id}" ${id === now ? 'aria-current="true"' : ''}>${look(id)}<span>${LOOKS[id][0]()}</span></button>`).join('')}</div>`; };
+/** Light, dark or like the device, next to the language. The choice is kept in this browser by theme.js. */
+export const themeMenu = (place = '') => `<details class="langs looks ${place}">${themeParts()}</details>`;
+document.addEventListener('click', (e) => {
+  const b = e.target.closest?.('[data-theme-choice]');
+  if (!b) return;
+  const menu = b.closest('details');
+  setTheme(b.dataset.themeChoice);
+  document.querySelectorAll('.looks').forEach((m) => { m.innerHTML = themeParts(); m.open = false; });
+  menu.querySelector('summary').focus();
+});
 const closeMenus = (keep) => document.querySelectorAll('.langs[open]').forEach((m) => { if (!keep || !m.contains(keep)) m.open = false; });
 document.addEventListener('pointerdown', (e) => closeMenus(e.target));
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { const m = document.querySelector('.langs[open]'); if (m) { closeMenus(); m.querySelector('summary').focus(); } } });

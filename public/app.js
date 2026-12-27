@@ -6,7 +6,7 @@ import { findPayments, foundTotals } from './find.js';
 import { afford } from './afford.js';
 import { axis, report } from './report.js';
 import { brandBar, homePage } from './home.js';
-import { $, CURRENCIES, addPersonSheet, api, attempt, caps, esc, head, iso, langMenu, monthName, on, onSubmit, openSheet, personSheet, saveCsv, sheet, shortDate, sum, themeCard, toast, today } from './ui.js';
+import { $, CURRENCIES, addPersonSheet, api, attempt, caps, esc, head, iso, langMenu, monthName, on, onSubmit, openSheet, personSheet, saveCsv, sheet, shortDate, sum, themeMenu, toast, today } from './ui.js';
 
 const app = $('#app');
 const KIND = { expense: tr`Spent`, income: tr`Income`, saving: tr`Put aside` };
@@ -70,7 +70,7 @@ function render() {
   wire[S.tab]?.();
 }
 /** On every page of the app. The demo has no login, so there is nothing to log out of. */
-const topBar = () => tr`<header class="topbar brand">${desk.matches ? '' : tr`<span class="logo"><img src="/icon-192.png" alt="">my$$$</span>`}${langMenu()}${on.demo ? '' : tr`<button class="btn quiet" data-logout>Log out</button>`}</header>`;
+const topBar = () => tr`<header class="topbar brand">${desk.matches ? '' : tr`<span class="logo"><img src="/icon-192.png" alt="">my$$$</span>`}${langMenu()}${themeMenu()}${on.demo ? '' : tr`<button class="btn quiet" data-logout>Log out</button>`}</header>`;
 const sideMenu = (tab) => tr`<nav class="side" aria-label="Menu"><div class="brand"><img src="/icon-192.png" alt="">my$$$</div>${switcher()}
   <button class="btn" data-add>${svg('add')}<span>Add payment</span></button>
   <div>${tab('overview', tr`Overview`)}${tab('activity', tr`Activity`)}${tab('reports', tr`Reports`)}${tab('categories', tr`Categories`)}${S.data.ai.available ? tab('chat', tr`AI chat`) : ''}${on.demo ? '' : tab('importer', tr`Import Revolut`)}${tab('more', tr`More`)}</div>
@@ -149,38 +149,75 @@ function watchCard() {
 function billsCard() {
   const list = S.check.upcoming, hidden = S.check.hiddenBills, f = S.check.forecast;
   if (!onThisMonth()) return '';
-  const missed = list.filter((b) => b.missed), next = list.filter((b) => !b.missed), add = (l) => l.reduce((n, b) => n + b.amount, 0);
+  const missed = list.filter((b) => b.missed), next = list.filter((b) => !b.missed && !b.later), later = list.filter((b) => b.later), add = (l) => l.reduce((n, b) => n + b.amount, 0);
   const pay = f && !f.late && f.date >= today() ? f : null, before = pay && next.filter((b) => b.date < pay.date);
-  const row = (b) => tr`<button class="tx row" data-bill="${list.indexOf(b)}"><span class="grow"><span class="clip" style="display:block">${esc(billName(b))}</span><span class="small soft">${esc(dayName(b.date))}${b.added ? tr` · added by you` : b.edited ? tr` · changed by you` : ''}</span></span><b class="num">${money(b.amount)}</b><span class="soft" aria-hidden="true">›</span></button>`;
+  const row = (b) => tr`<button class="tx row" data-bill="${list.indexOf(b)}"><span class="grow"><span class="clip" style="display:block">${esc(billName(b))}</span><span class="small soft">${esc(dayName(b.date))}${b.every > 1 ? ` · ${EVERY[b.every]()}` : ''}${b.added ? tr` · added by you` : b.edited ? tr` · changed by you` : ''}</span></span><b class="num">${money(b.amount)}</b><span class="soft" aria-hidden="true">›</span></button>`;
   const rows = next.map((b) => [b.date, row(b)]);
   if (pay && next.some((b) => b.date >= pay.date)) rows.push([pay.date, tr`<div class="row line payday"><span class="grow">💰 <b>Salary</b><span class="small soft" style="display:block">${esc(dayName(pay.date))}</span></span><b class="num">+${money(pay.amount)}</b></div>`]);
   rows.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
   const first = rows.length > 6 ? 5 : 6; // never hide a single row
-  return tr`<section class="card"><div><h2>Upcoming bills</h2><p class="small soft">${list.length ? tr`Payments that repeat every month, estimated from the last ones. Tap one to change it.` : tr`No regular bills found yet. They show up after two months, or you can add one.`}</p></div>
+  return tr`<section class="card"><div><h2>Upcoming bills</h2><p class="small soft">${list.length ? tr`Payments that repeat, estimated from the last ones. Tap one to change it.` : tr`No regular bills found yet. They show up after two months, or you can add one.`}</p></div>
     ${next.length ? tr`<div><p class="soft">${pay ? tr`Due before your salary` : tr`Due in the next 30 days`}</p><p class="left-over num">${money(add(before ?? next))}</p></div>
     <div>${rows.slice(0, first).map((r) => r[1]).join('')}</div>${rows.length > first ? tr`<details><summary>Show ${rows.length - first} more</summary><div>${rows.slice(first).map((r) => r[1]).join('')}</div></details>` : ''}` : ''}
+    ${later.length ? tr`<div><h3>Later</h3><div>${later.map(row).join('')}</div></div>` : ''}
     ${missed.length ? tr`<details><summary>Expected but not recorded: ${missed.length}</summary><div>${missed.map(row).join('')}</div><p class="small soft">They may be paid already. Import a new statement to check.</p></details>` : ''}
     ${hidden.length ? tr`<details><summary>Hidden bills: ${hidden.length}</summary><div>${hidden.map((b, i) => tr`<div class="row line"><span class="grow"><span class="clip" style="display:block">${esc(billName(b))}</span><span class="small soft">${b.ended ? tr`Cancelled` : tr`Not a bill`}</span></span><button class="link small" data-billback="${i}">Show again</button></div>`).join('')}</div></details>` : ''}
-    <button class="btn quiet" data-bill="new">Add a bill</button></section>`;
+    ${guessList()}
+    <button class="btn quiet" data-bill="new">Add a bill</button>${S.data.ai.available ? tr`<button class="btn quiet" data-guess>🔮 Predict other bills with AI</button>` : ''}</section>`;
+}
+const EVERY = { 1: () => tr`every month`, 2: () => tr`every 2 months`, 3: () => tr`every 3 months`, 6: () => tr`every 6 months`, 12: () => tr`every year` };
+/** Yearly or uneven bills the AI recognised. The app works out the date and amount. */
+function guessList() {
+  const list = S.check.guesses;
+  if (!list.length) return '';
+  return tr`<div class="guesses"><h3>🔮 AI predictions</h3><p class="small soft">The AI recognised these as bills. Dates and amounts come from your past payments. They count in your forecast only after you add them.</p>
+    ${list.map((g, i) => tr`<div class="group"><div class="row"><span class="grow"><b class="clip" style="display:block">${esc(spell(g.merchant))}</b><span class="small soft">${esc(shortDate(g.date))} · ${EVERY[g.every]()}</span></span><b class="num">≈ ${money(g.amount)}</b></div>
+      <p class="small">${g.why ? `${esc(g.why)}. ` : ''}${g.was ? tr`Went up from ${money(g.was)} last time.` : tr`Last paid on ${esc(shortDate(g.last))}`}</p>
+      <div class="two"><button class="btn quiet" data-addguess="${i}">Add</button><button class="btn quiet" data-noguess="${i}">Not a bill</button></div></div>`).join('')}</div>`;
+}
+/** The user confirms which shop names go to the AI. */
+async function guessSheet() {
+  const shops = await api('GET', 'bill-guess', null, `?today=${today()}`);
+  if (!shops.length) { toast(tr`Nothing to check: no other payments look like bills.`); return; }
+  openSheet(tr`<form>${head(tr`Predict bills with AI`)}
+    <p>Finds bills that don’t come every month, such as insurance or taxes. These shop names, the months you paid them and whether the amount changed go to an external AI service outside the EU. No amounts, exact dates or details about you.</p>
+    <p class="soft small">Untick any that are a person’s name. The likely ones are already unticked. Transfers are never sent.</p>
+    <div>${shops.map((s, i) => `<label class="check"><input type="checkbox" name="m${i}" ${s.person ? '' : 'checked'}><span class="clip">${esc(s.merchant)}</span></label>`).join('')}</div>
+    <p class="error" role="alert"></p><div class="sheetfoot"><button class="btn wide" type="submit"></button></div></form>`);
+  const form = $('form', sheet), btn = $('[type=submit]', form), chosen = () => shops.filter((_, i) => form[`m${i}`].checked).map((s) => s.merchant);
+  const label = () => { const n = chosen().length; btn.textContent = tr`🔮 Send ${n} names and predict`; btn.disabled = !n; };
+  form.onchange = label; label();
+  onSubmit(form, async () => {
+    const merchants = chosen();
+    btn.textContent = tr`Looking for bills…`;
+    try {
+      const { n } = await api('POST', 'bill-guess', { merchants, today: today(), lang: LANG });
+      sheet.close(); await refresh(); toast(n ? tr`Bills found: ${n}` : tr`The AI found no other bills`);
+      if (n) $('.guesses')?.scrollIntoView({ block: 'center' });
+    } finally { label(); }
+  });
 }
 const billName = (b) => (b.name && b.name !== b.merchant ? b.name : spell(b.merchant));
-function billSheet(b) {
-  const cur = S.data.user.currency, last = iso(new Date(Date.now() + 365 * 864e5)), start = b && b.date >= today() ? b.date : today();
-  const shops = b ? [] : [...new Set(S.tx.filter((t) => t.kind === 'expense' && t.note && !t.own).map((t) => t.note))].slice(0, 80);
-  openSheet(tr`<form>${head(b ? billName(b) : tr`Add a bill`)}
-    ${b ? '' : tr`<label class="field">Name<input name="name" maxlength="60" required autocomplete="off" list="shops"></label><datalist id="shops">${shops.map((s) => `<option value="${esc(s)}"></option>`).join('')}</datalist><p class="small soft">Use the name on your bank statement, so the app recognises the payment when it comes.</p>`}
-    <div class="two"><label class="field">Amount in ${esc(cur)}<input name="amount" inputmode="decimal" autocomplete="off" maxlength="12" required value="${b ? (b.amount / 100).toFixed(2) : ''}"></label>
+/** @param b a listed bill, or null for a new one  @param guess an AI prediction to start from */
+function billSheet(b, guess = null) {
+  const from = b ?? guess;
+  const cur = S.data.user.currency, last = iso(new Date(Date.now() + 365 * 864e5)), start = from && from.date >= today() ? from.date : today();
+  const shops = from ? [] : [...new Set(S.tx.filter((t) => t.kind === 'expense' && t.note && !t.own).map((t) => t.note))].slice(0, 80);
+  openSheet(tr`<form>${head(from ? billName(from) : tr`Add a bill`)}
+    ${from ? '' : tr`<label class="field">Name<input name="name" maxlength="60" required autocomplete="off" list="shops"></label><datalist id="shops">${shops.map((s) => `<option value="${esc(s)}"></option>`).join('')}</datalist><p class="small soft">Use the name on your bank statement, so the app recognises the payment when it comes.</p>`}
+    <div class="two"><label class="field">Amount in ${esc(cur)}<input name="amount" inputmode="decimal" autocomplete="off" maxlength="12" required value="${from ? (from.amount / 100).toFixed(2) : ''}"></label>
       <label class="field">Next payment on<input name="date" type="date" required min="${today()}" max="${last}" value="${start}"></label></div>
-    <p class="small soft">It repeats every month. Your forecast and “Can I afford it?” use these numbers.</p>
+    <label class="field">Comes back<select name="every">${Object.entries(EVERY).map(([n, name]) => `<option value="${n}" ${+n === (from?.every ?? 1) ? 'selected' : ''}>${name()}</option>`).join('')}</select></label>
+    <p class="small soft">Your forecast and “Can I afford it?” use these numbers.</p>
     <p class="error" role="alert"></p><button class="btn" type="submit">Save</button>
     ${!b ? '' : b.added ? tr`<button type="button" class="btn danger" data-forget>Delete this bill</button>` : tr`${b.edited ? tr`<button type="button" class="btn quiet" data-forget>Use the app’s estimate</button>` : ''}
       <button type="button" class="btn quiet" data-hide="ended">I cancelled it</button><button type="button" class="btn quiet" data-hide="not">It isn’t a bill</button>
       <p class="small soft">Cancelled bills are no longer expected. If it isn’t a bill, its payments count as everyday spending.</p>`}</form>`);
   const form = $('form', sheet), done = async (text) => { sheet.close(); await refresh(); toast(text); };
   onSubmit(form, async (x) => {
-    const merchant = b ? b.merchant : merchantKey(x.name);
+    const merchant = from ? from.merchant : merchantKey(x.name);
     if (!b && S.check.upcoming.some((o) => o.merchant === merchant)) throw new Error(tr`You already have a bill with that name`);
-    await api('PUT', 'bills', { merchant, ...(b ? {} : { name: x.name, isNew: true }), amount: Math.abs(toCents(x.amount)) || null, date: x.date, today: today() });
+    await api('PUT', 'bills', { merchant, ...(b ? {} : { isNew: true, ...(guess ? {} : { name: x.name }) }), every: +x.every, amount: Math.abs(toCents(x.amount)) || null, date: x.date, today: today() });
     await done(tr`Saved`);
   });
   const forget = $('[data-forget]', form);
@@ -327,7 +364,7 @@ async function setLimit(h) {
 }
 const PLANS = () => tr`<div class="plans">
   <section class="card"><h3>Free</h3><p><b>€0</b></p><ul><li>Spending, income, savings and limits</li><li>Revolut import, as often as you like</li><li>Salary forecast and spending check</li><li>Upcoming bills and unusual payments</li><li>10 AI requests a month</li></ul></section>
-  <section class="card plus"><h3>✨ Plus</h3><p><b>€3.99 a month</b> or €29 a year</p><ul><li>Everything in Free</li><li>AI chat, up to 30 messages a day</li><li>AI advice and all five analyses every day</li><li>AI sorting for every import</li><li>Bill scanner, up to 15 a day</li></ul></section></div>`;
+  <section class="card plus"><h3>✨ Plus</h3><p><b>€3.99 a month</b> or €29 a year</p><ul><li>Everything in Free</li><li>AI chat, up to 30 messages a day</li><li>AI advice and all five analyses every day</li><li>AI sorting for every import</li><li>AI predictions of yearly and uneven bills</li><li>Bill scanner, up to 15 a day</li></ul></section></div>`;
 function buyButtons() {
   if (S.data?.pay.subscribed) return '';
   if (S.data?.pay.onSale && !S.data.user.owner) return tr`<p class="soft">The account owner can buy Plus for everyone in this account.</p>`;
@@ -417,7 +454,7 @@ function tips() {
     <div class="tiles">${Object.entries(ANALYSES).map(([id, [emoji, name, hint]]) => `<button class="btn quiet" data-analysis="${id}"><span aria-hidden="true">${emoji}</span><b>${name}</b><span class="small soft">${hint}</span></button>`).join('')}</div>
     <p class="small soft">Sends totals per category, how many payments they hold and your salary forecast to an external AI service outside the EU. It never sends your name, notes, shops, a list of your payments, or the names of categories you created. <a href="/privacy.html${LANG === 'en' ? '' : `#${LANG}`}">Privacy</a></p>
     ${left === null ? '' : tr`<p class="small">${left} of ${of} AI requests left this month. ${S.data.user.plan === 'plus' ? '' : tr`<button class="link" data-plans>See Plus</button>`}</p>`}
-    ${on ? tr`<button class="link small soft" data-ai="off">Turn off advice and delete it</button>` : ''}</section>`;
+    ${on || S.check.guesses.length ? tr`<button class="link small soft" data-ai="off">Turn off advice and delete it</button>` : ''}</section>`;
 }
 /* ---------- chat ---------- */
 function chat() {
@@ -600,7 +637,7 @@ function reports() {
   const range = r.full.length > 1 ? tr`Averages use full months: ${esc(monthName(r.full[0]))} to ${esc(monthName(r.full.at(-1)))}.` : r.full.length ? tr`Averages use one full month: ${esc(monthName(r.full[0]))}.` : tr`No full month is recorded yet, so averages will change.`;
   const cards = {
     tiles: tr`<section class="card"><div><h2>An average month</h2><p class="small soft">${range}</p></div>
-      <div class="tiles">${tile('income', tr`In`, whole(avg.income))}${tile('expense', tr`Out`, whole(avg.expense))}${tile('saving', tr`Put aside`, whole(avg.saving))}${avg.kept === null ? '' : tile('', tr`Income not spent`, `${Math.round(avg.kept * 100)}%`)}</div></section>`,
+      <div class="averages">${tile('income', tr`In`, whole(avg.income))}${tile('expense', tr`Out`, whole(avg.expense))}${tile('saving', tr`Put aside`, whole(avg.saving))}${avg.kept === null ? '' : tile('', tr`Income not spent`, `${Math.round(avg.kept * 100)}%`)}</div></section>`,
     inout: tr`<section class="card"><h2>Income and spending</h2><div class="legend small soft"><span><i class="dot k-income"></i>In</span><span><i class="dot k-expense"></i>Out</span></div>
       ${columns(months, (m) => [['k-income', Math.max(0, m.income)], ['k-expense', Math.max(0, m.expense)]], tipOf)}</section>`,
     kept: tr`<section class="card"><div><h2>What you kept</h2><p class="small soft">Income minus spending. Below the line, you spent more than came in.</p></div>
@@ -727,7 +764,6 @@ function more() {
       <button class="btn" data-tab="importer">Import statement</button>
       ${S.data.imports.length ? `<div>${S.data.imports.map((b) => tr`<div class="row line"><span class="grow small">${b.n} payments<br><span class="soft">${b.first} to ${b.last}</span></span><button class="link small" data-undo="${b.id}">Remove</button></div>`).join('')}</div>` : ''}</section>
     <section class="card"><h2>On your phone</h2><p class="soft">iPhone: open this page in Safari, tap Share, then Add to Home Screen. Android: open the Chrome menu, then Add to Home screen.</p></section>
-    ${themeCard()}
     <section class="card"><h2>Your data</h2><label class="field">Main currency<select id="currency">${[...new Set([u.currency, ...CURRENCIES])].map((c) => `<option ${c === u.currency ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
       <button class="btn quiet" id="export">Download everything as CSV</button></section>
     ${several() ? tr`<section class="card list"><h2>Your accounts</h2>${tenantButtons()}</section>` : ''}
@@ -989,8 +1025,7 @@ function demoFound() {
   return tr`<section class="card found"><div><h2>What the app got from one Revolut statement</h2><p class="small soft">All of this comes from the imported file. Try the buttons and open any payment.</p></div>
     <ul>${box(all, tr`payments imported and sorted`)}${box(new Set(bills.map((b) => b.merchant)).size, tr`monthly bills recognised`)}${box(odd.length, tr`unusual payments to check`)}${f && !f.late ? box(esc(shortDate(f.date)), tr`next payday expected`) : ''}</ul></section>`;
 }
-const demoMore = () => tr`<h1>More</h1><section class="card"><h2>In your own account</h2><p class="soft">Import your own statement, share the account with your family, ask the AI and download or delete everything at any time.</p><a class="btn" href="#signup">Create free account</a></section>
-  ${themeCard()}`;
+const demoMore = () => tr`<h1>More</h1><section class="card"><h2>In your own account</h2><p class="soft">Import your own statement, share the account with your family, ask the AI and download or delete everything at any time.</p><a class="btn" href="#signup">Create free account</a></section>`;
 
 /* ---------- landing ---------- */
 const HASH = { '#login': 'login', '#signup': 'signup', '#home': null };
@@ -1019,7 +1054,6 @@ function renderLanding() {
 /* ---------- events ---------- */
 app.addEventListener('click', (e) => {
   const b = e.target.closest('button');
-  if (b?.dataset.themeChoice !== undefined) { setTheme(b.dataset.themeChoice); b.parentElement.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', x === b)); return; }
   if (b?.dataset.lang) { if (b.dataset.lang !== LANG) setLang(b.dataset.lang); else b.closest('details').open = false; return; }
   if (!b || !S.data) return;
   const d = b.dataset;
@@ -1054,6 +1088,9 @@ app.addEventListener('click', (e) => {
   else if ('afford' in d) affordSheet();
   else if ('ideas' in d) attempt(openIdeas);
   else if (d.dropidea) { b.disabled = true; attempt(async () => { try { await api('DELETE', 'ideas', { id: d.dropidea }); } finally { await openIdeas(); } }); }
+  else if ('guess' in d) attempt(guessSheet);
+  else if (d.addguess) billSheet(null, S.check.guesses[+d.addguess]);
+  else if (d.noguess) attempt(async () => { await api('PUT', 'bills', { merchant: S.check.guesses[+d.noguess].merchant, hide: 'not', today: today() }); await refresh(); toast(tr`Hidden. You can bring it back under Upcoming bills.`); });
   else if (d.bill) billSheet(d.bill === 'new' ? null : S.check.upcoming[+d.bill]);
   else if (d.billback) { b.disabled = true; attempt(async () => { try { await api('DELETE', 'bills', { merchant: S.check.hiddenBills[+d.billback].merchant }); } finally { await refresh(); } }); }
   else if (d.odd) attempt(() => oddSheet(d.odd));

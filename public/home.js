@@ -1,9 +1,9 @@
 // The public home page: why the app is useful, what Free and Plus include. All figures in the picture are made up.
 import { tr } from './i18n.js';
-import { langMenu, sum } from './ui.js';
+import { langMenu, sum, themeMenu } from './ui.js';
 
 const eur = (n) => sum(n * 100, 'EUR').replace(/[.,]00(?!\d)/, '');
-export const brandBar = (action) => tr`<header class="brand"><a href="#home"><img src="/icon-192.png" alt="">my$$$</a>${langMenu()}${action}</header>`;
+export const brandBar = (action) => tr`<header class="brand"><a href="#home"><img src="/icon-192.png" alt="">my$$$</a>${langMenu()}${themeMenu()}${action}</header>`;
 
 const picture = () => {
   const row = (name, n, of, color) => `<div class="ex-row"><span class="row"><span class="grow">${name}</span><b class="num">${eur(n)}</b></span><span class="track"><i style="width:${n / of * 100}%;background:var(--${color})"></i></span></div>`;
@@ -17,7 +17,7 @@ const table = () => {
   const yes = tr`<td><span aria-hidden="true">✓</span><span class="hide">Included</span></td>`, line = (name, free = yes, plus = yes) => `<tr><th scope="row">${name}</th>${free}${plus}</tr>`, cell = (t) => `<td>${t}</td>`;
   return tr`<div class="compare"><table><thead><tr><td></td><th scope="col">Free<span>€0</span></th><th scope="col">✨ Plus<span>€3.99 a month</span><span class="small">or €29 a year</span></th></tr></thead>
     <tbody>${line(tr`Spending, income, savings and limits`)}${line(tr`Revolut import with duplicate check`)}${line(tr`Salary forecast and upcoming bills`)}${line(tr`Alerts for unusual payments`)}${line(tr`Reports with charts`)}${line(tr`“Can I afford it?” planner`)}${line(tr`Shared account for up to 10 people`)}</tbody>
-    <tbody>${line(tr`<b>AI requests</b>`, cell(tr`10 a month in total`), cell(tr`Daily limits`))}${line(tr`AI chat about your money`, yes, cell(tr`30 a day`))}${line(tr`AI analyses of your budget`, yes, cell(tr`15 a day`))}${line(tr`AI advice on where to save`, yes, cell(tr`10 a day`))}${line(tr`AI sorting of imports`, yes, cell(tr`5 a day`))}${line(tr`Bill scanner for cash`, yes, cell(tr`15 a day`))}</tbody></table></div>`;
+    <tbody>${line(tr`<b>AI requests</b>`, cell(tr`10 a month in total`), cell(tr`Daily limits`))}${line(tr`AI chat about your money`, yes, cell(tr`30 a day`))}${line(tr`AI analyses of your budget`, yes, cell(tr`15 a day`))}${line(tr`AI advice on where to save`, yes, cell(tr`10 a day`))}${line(tr`AI sorting of imports`, yes, cell(tr`5 a day`))}${line(tr`AI predictions of yearly and uneven bills`, yes, cell(tr`5 a day`))}${line(tr`Bill scanner for cash`, yes, cell(tr`15 a day`))}</tbody></table></div>`;
 };
 export function homePage() {
   const start = tr`<a class="btn" href="#signup">Create free account</a>`, demo = tr`<a class="btn quiet" href="#demo">See the demo</a>`;
@@ -43,5 +43,5 @@ export function homePage() {
     <section class="why"><h2>Your money data stays yours</h2>
       <p>No ads and no tracking. Your data is stored in Germany, and you can download or delete it at any time. AI is off until you switch it on, and your list of payments is never sent to it.</p><p><a href="/privacy.html">Read the privacy page</a></p></section>
     <section class="end"><h2>Find out what is free to spend</h2><div class="pair2">${start}${demo}</div></section>
-    <footer class="small soft">my$$$ is independent and not connected with Revolut. Forecasts are estimates, not financial advice.<br>${langMenu('up')}</footer></main>`;
+    <footer class="small soft">my$$$ is independent and not connected with Revolut. Forecasts are estimates, not financial advice.<br>${langMenu('up')}${themeMenu('up')}</footer></main>`;
 }

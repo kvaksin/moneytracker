@@ -1429,7 +1429,7 @@ test('upcoming bills can be changed, hidden and added, and the forecast follows'
   const rows = ['10', '11', '12'].flatMap((m) => [row('income', `2026-${m}-24`, 300000, 'Payment from Work'), row('expense', `2026-${m}-02`, 90000, 'Landlord'), row('expense', `2026-${m}-05`, 2000, 'Films'), row('expense', `2026-${m}-26`, 5000, 'Shop' + m)]);
   await a('POST', 'import', { batch: randomUUID(), rows });
   const look = async (day = today) => (await a('GET', 'checkup', null, `today=${day}`)).body, put = (x) => a('PUT', 'bills', { today, ...x });
-  const names = (c) => c.upcoming.map((b) => [b.name, b.date, b.amount, b.edited, b.added]);
+  const names = (c) => c.upcoming.filter((b) => !b.later).map((b) => [b.name, b.date, b.amount, b.edited, b.added]);
   const start = await look();
   assert.deepEqual(names(start), [['landlord', '2027-01-02', 90000, false, false], ['films', '2027-01-05', 2000, false, false]]);
 
@@ -1477,4 +1477,79 @@ test('light and dark: both sets of dark colors match, and every page applies the
     const html = read(page), script = html.indexOf('<script src="/theme.js"></script>');
     assert.ok(script > html.indexOf('name="theme-color"') && script < html.indexOf('</head>'), page);
   }
+});
+
+test('AI bill predictions: only confirmed names and months are sent, dates and amounts are ours', async () => {
+  const sent = [], today = '2026-12-27';
+  let answer = '{}';
+  const h = createApp(q, { ai: async (p) => { sent.push(p); return { text: answer, tokens: 9 }; } });
+  const person = (ip) => { let cookie = ''; return async (method, route, body = {}, query = `today=${today}`) => {
+    const r = await h({ method, route, body: method === 'GET' ? null : body, query: new URLSearchParams(query), cookieHeader: cookie, ip, contentType: 'application/json' });
+    if (r.setCookie) cookie = r.setCookie.split(';')[0];
+    return r;
+  }; };
+  const a = person('210'), other = person('211');
+  await a('POST', 'signup', { username: 'guess.one', password: pw }); await other('POST', 'signup', { username: 'guess.two', password: pw });
+  const row = (date, amount, note) => ({ kind: 'expense', date, amount, currency: 'EUR', note, merchant: note.toLowerCase(), key: `${note}${date}` });
+  await a('POST', 'import', { batch: randomUUID(), rows: [
+    row('2025-03-10', 40000, 'Safe Insurance'), row('2026-03-10', 43000, 'Safe Insurance'),
+    ...['2026-04-15', '2026-07-15', '2026-10-15'].map((d) => row(d, 6111, 'City Water')),
+    ...['2026-10-20', '2026-11-20', '2026-12-20'].map((d, i) => row(d, 5000 + i * 3000, 'City Energy')),
+    ...['2026-10-02', '2026-11-02', '2026-12-02'].map((d) => row(d, 90000, 'Landlord')),
+    ...['01', '05', '09', '13'].map((d) => row(`2026-12-${d}`, 2500, 'Corner Market')),
+    row('2026-05-05', 7000, 'Nikolas Example'), row('2026-05-06', 8000, 'To Maria Testova'), row('2026-06-06', 9000, 'Shoe Garden')] });
+
+  const shops = (await a('GET', 'bill-guess')).body;
+  assert.deepEqual(shops.map((s) => [s.merchant, s.person]), [['safe insurance', false], ['city energy', false], ['city water', false], ['shoe garden', false], ['nikolas example', true]]);
+  assert.equal(sent.length, 0);
+
+  const ask = (merchants, u = a) => u('POST', 'bill-guess', { merchants, today, lang: 'fr' });
+  // Numbers: 1 insurance, 2 energy, 3 water, 4 shoes. The rhythm for water does not match its payments; 9 does not exist.
+  answer = '{"1":{"every":12,"why":"Car insurance"},"2":{"every":1,"why":"Energy"},"3":{"every":12,"why":"x"},"4":{"every":5},"9":{"every":1}}';
+  assert.deepEqual((await ask(['safe insurance', 'city energy', 'city water', 'shoe garden', 'to maria testova', 'made up'])).body, { n: 2 });
+  assert.match(sent[0].user, /1 safe insurance: 2025-03 2026-03 varies/); assert.match(sent[0].user, /3 city water: 2026-04 2026-07 2026-10 same/); assert.match(sent[0].user, /French/);
+  assert.doesNotMatch(JSON.stringify(sent), /maria|nikolas|made up|guess[.]one|landlord|corner|400|430|6111|61[.]11|80|2026-\d\d-\d\d/i);
+  assert.ok(JSON.stringify(sent[0]).length < 1500);
+
+  const look = async (u = a, day = today) => (await u('GET', 'checkup', null, `today=${day}`)).body;
+  const show = (c) => c.guesses.map((g) => [g.merchant, g.date, g.amount, g.every, g.was]);
+  let c = await look();
+  assert.deepEqual(show(c), [['city energy', '2027-01-20', 11000, 1, 8000], ['safe insurance', '2027-03-10', 43000, 12, 40000]]);
+  assert.equal(c.upcoming.length, 1); // predictions are not counted as bills
+  assert.deepEqual((await look(other)).guesses, []);
+
+  // Asking about others keeps the earlier answers.
+  answer = '{"1":{"every":3,"why":"Water"}}';
+  await ask(['city water']);
+  assert.deepEqual((await look()).guesses.map((g) => g.merchant), ['city water', 'city energy', 'safe insurance']);
+
+  // Added: listed under later, once a year, and spread over the months in the forecast.
+  assert.equal((await a('PUT', 'bills', { merchant: 'safe insurance', isNew: true, amount: 43000, date: '2027-03-10', every: 12, today })).status, 200);
+  c = await look();
+  assert.deepEqual(c.upcoming.filter((b) => b.merchant === 'safe insurance').map((b) => [b.date, b.every, b.later]), [['2027-03-10', 12, true]]);
+  assert.equal(c.guesses.some((g) => g.merchant === 'safe insurance'), false);
+  assert.deepEqual((await look(a, '2027-02-20')).upcoming.filter((b) => b.merchant === 'safe insurance').map((b) => [b.date, b.later]), [['2027-03-10', false]]);
+  await a('POST', 'import', { batch: randomUUID(), rows: [row('2027-03-09', 43000, 'Safe Insurance')] });
+  assert.deepEqual((await look(a, '2027-03-12')).upcoming.filter((b) => b.merchant === 'safe insurance').map((b) => b.date), ['2028-03-10']);
+  assert.equal((await a('PUT', 'bills', { merchant: 'x', isNew: true, amount: 1, date: '2027-03-10', every: 5, today })).status, 400);
+
+  await a('PUT', 'bills', { merchant: 'city water', hide: 'not', today });
+  assert.deepEqual((await look()).guesses.map((g) => g.merchant), ['city energy']);
+  assert.equal((await ask(['city water'])).status, 400); // answered already, so not offered again
+  assert.deepEqual((await look(a, '2027-03-01')).guesses, []); // long overdue: it has probably ended
+  answer = 'not json';
+  assert.equal((await ask(['shoe garden'])).status, 502);
+  assert.equal((await ask(['city energy'], other)).status, 400);
+  await a('PUT', 'ai', { on: false });
+  assert.deepEqual((await look()).guesses, []);
+});
+
+test('a yearly bill counts as a twelfth in a normal month', () => {
+  const rows = [];
+  for (const m of ['10', '11', '12']) rows.push({ date: `2026-${m}-01`, kind: 'expense', merchant: 'rent', amount: 90000 }, { date: `2026-${m}-24`, kind: 'income', merchant: 'work', amount: 300000 });
+  const edit = (every) => [{ merchant: 'tax', status: 'set', name: 'Tax', amount: 12000, next_on: '2027-01-05', every, since: '2026-12-01', added: true }];
+  const spend = (every) => forecast(rows, [], '2026-12-27', null, every ? edit(every) : []);
+  assert.equal(spend(12).month.spending - spend(0).month.spending, 1000);
+  assert.equal(spend(1).month.spending - spend(0).month.spending, 12000);
+  assert.equal(spend(12).billsDue - spend(0).billsDue, 12000); // due before the next salary in full
 });
