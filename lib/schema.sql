@@ -98,3 +98,29 @@ create table if not exists ai_usage (
   cost_micros bigint not null default 0,
   primary key (user_id, month)
 );
+-- The same by day and feature, for the admin's charts.
+create table if not exists ai_daily (
+  user_id uuid not null references users(id) on delete cascade,
+  day date not null,
+  feature text not null,
+  requests int not null default 0,
+  tokens bigint not null default 0,
+  cost_micros bigint not null default 0,
+  primary key (user_id, day, feature)
+);
+-- Set by an admin: AI switched off, own monthly number of requests, monthly cost limit. Null means the plan's default, or no limit.
+alter table users add column if not exists ai_blocked boolean not null default false;
+alter table users add column if not exists ai_allowance int;
+alter table users add column if not exists ai_cap_micros bigint;
+create table if not exists settings (key text primary key, value bigint);
+-- Stripe: payment page addresses (not secret) and what each subscription has paid for.
+alter table settings add column if not exists words text;
+create table if not exists stripe_subs (
+  id text primary key,
+  user_id uuid references users(id) on delete cascade,
+  paid_until date,
+  ended boolean not null default false
+);
+create index if not exists stripe_subs_user on stripe_subs (user_id);
+-- Kept apart from plan_until, so a payment never overwrites what an admin gave by hand, or the other way round.
+alter table users add column if not exists stripe_until date;

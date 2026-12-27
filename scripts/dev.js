@@ -5,6 +5,7 @@ import { extname, join, normalize } from 'node:path';
 import { localDb } from '../lib/testdb.js';
 import { createApp } from '../lib/app.js';
 import { serve } from '../lib/http.js';
+import { stripeHook } from '../lib/stripe.js';
 
 const pub = new URL('../public', import.meta.url).pathname;
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json' };
@@ -18,6 +19,7 @@ const sample = (p) => p.image ? { tokens: 0, text: '{"total":18.4,"currency":"EU
     : p.user.startsWith('Categories') ? { tokens: 0, text: '{"1":2,"2":1}' } : ({ tokens: 0, text: JSON.stringify({ tips: [{ title: 'Example: trim Groceries', why: 'Sample tip from the local server, not a real analysis.', category: 'Groceries', save: 40 }] }) });
 const handle = createApp(q, {
   secure: false,
+  stripe: true,
   // Canned reply: local development never spends tokens.
   ai: async (p) => ({ input: 900, output: 250, cost: 285, ...sample(p) }),
 });
@@ -27,6 +29,11 @@ http.createServer(async (req, res) => {
   if (path.startsWith('/api/')) {
     let raw = '';
     for await (const c of req) raw += c;
+    if (path === '/api/stripe') {
+      const out = await stripeHook(q, 'whsec_local', raw, req.headers['stripe-signature']);
+      res.statusCode = out.status;
+      return res.end(JSON.stringify(out.body));
+    }
     try { req.body = raw ? JSON.parse(raw) : null; } catch { req.body = null; }
     return serve(handle, req, res);
   }

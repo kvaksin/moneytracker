@@ -199,3 +199,9 @@ a { color: inherit; text-underline-offset: 3px; }
 #untilbox { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); } #untilbox[hidden] { display: none; }
 .usage { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); } .usage h3 { font-size: 1rem; } .usage table { min-width: 0; width: 100%; } .usage th { font-weight: 500; color: var(--soft); } .usage th:not(:first-child), .usage td:not(:first-child) { text-align: right; }
 .usage th:last-child, .usage td:last-child { padding-right: 0; }
+
+.days { height: 88px; display: grid; grid-template-columns: repeat(30, minmax(0, 1fr)); gap: 2px; align-items: end; border-bottom: 1px solid var(--line); }
+.days span { height: 100%; display: flex; align-items: flex-end; } .days i { width: 100%; border-radius: 3px 3px 0 0; }
+form > .stats { padding: 4px 0; }
+
+.copy { display: block; padding: 12px; border: 1px solid var(--line); border-radius: 12px; overflow-wrap: anywhere; user-select: all; } .plain { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; } #stripeform { display: grid; gap: 12px; } a.btn { display: flex; align-items: center; justify-content: center; text-align: center; text-decoration: none; }

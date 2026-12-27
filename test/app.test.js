@@ -1,3 +1,5 @@
+import { createHmac } from 'node:crypto';
+import { stripeHook, stripeLink } from '../lib/stripe.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -8,7 +10,7 @@ import { canSend, looksLikePerson } from '../public/names.js';
 import { sortPrompt, readSort } from '../lib/sorting.js';
 import { findFixes, findHabits, checkMonth, monthBefore } from '../lib/checkup.js';
 import { scrub, chatPrompt, readChat, scanPrompt, readScan } from '../lib/assistant.js';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { strength } from '../public/password.js';
 import { RU } from '../public/ru.js';
 import { eachPhrase, withHoles, storedName } from '../public/i18n.js';
@@ -276,7 +278,7 @@ test('admin manages users, regular users cannot', async () => {
   assert.equal(boot.user.admin, false);
   assert.equal(boot.categories.length, 15);
   const list = (await a('GET', 'users')).body, nid = list.find((x) => x.username === 'newbie').id;
-  assert.deepEqual(Object.keys(list[0]).sort(), ['admin', 'created', 'id', 'plan', 'since', 'until', 'used', 'username']);
+  assert.deepEqual(Object.keys(list[0]).sort(), ['admin', 'allowance', 'blocked', 'cap', 'created', 'given', 'id', 'paid', 'plan', 'since', 'until', 'used', 'username']);
 
   assert.equal((await a('PUT', 'users', { id: nid, password: 'second-pass-2' })).status, 200);
   assert.equal((await n('GET', 'bootstrap')).status, 401);
@@ -758,4 +760,104 @@ test('AI use is counted per account and only admins see it', async () => {
   assert.equal(used, 2); // the failed one is free for the user, but was still paid for
   const mine = (await boss('GET', 'usage')).body.filter((x) => x.id === id);
   assert.deepEqual(mine.map(({ requests, input, output, cost }) => [requests, input, output, cost]), [[3, 3000, 600, 810]]);
+});
+
+test('admins control AI per tenant and for everyone', async () => {
+  const h = createApp(q, { ai: async (p) => ({ text: p.system.includes('budget app') ? '{"reply":"hi","add":[]}' : '{"summary":"s","items":[{"category":"Uncategorised","title":"t","text":"x","amount":3}]}', tokens: 1200, input: 1000, output: 200, cost: 1000 }) });
+  const person = (ip) => { let cookie = ''; return async (method, route, body) => { const r = await h({ method, route, body, query: new URLSearchParams(), cookieHeader: cookie, ip, contentType: 'application/json' }); if (r.setCookie) cookie = r.setCookie.split(';')[0]; return r; }; };
+  const a = person('110'), b = person('111'), boss = person('112');
+  await a('POST', 'signup', { username: 'yara', password: pw }); await b('POST', 'signup', { username: 'zeno', password: pw }); await boss('POST', 'signup', { username: 'boss.five', password: pw });
+  await q(`update users set is_admin=true where username='boss.five'`); await q(`delete from ai_usage`); await q(`delete from ai_daily`);
+  for (const p of [a, b]) {
+    await p('PUT', 'ai', { on: true });
+    await p('POST', 'import', { batch: randomUUID(), rows: [1, 2, 3, 4, 5, 6].map((d) => ({ kind: 'expense', amount: 300, currency: 'EUR', date: `2026-12-1${d}`, note: 'Kiosk', merchant: 'kiosk', key: `s${d}` })) });
+  }
+  const run = async (p) => (await p('POST', 'analysis', { kind: 'small', today: '2026-12-27' })).status, people = (await boss('GET', 'users')).body, id = people.find((x) => x.username === 'yara').id;
+  const set = async (x) => (await boss('PUT', 'ai-limits', { id, blocked: false, allowance: null, cap: null, ...x })).status, ai = async () => (await a('GET', 'bootstrap')).body.ai;
+  for (const r of [['GET', 'ai-daily'], ['PUT', 'ai-limits', { id, blocked: true }], ['PUT', 'ai-limits', { everyone: true, cap: 0 }]]) assert.equal((await a(...r)).status, 403);
+  for (const bad of [{ allowance: -1 }, { allowance: 1.5 }, { cap: 'lots' }]) assert.equal(await set(bad), 400);
+  assert.equal((await boss('PUT', 'ai-limits', { id: people.find((x) => x.username === 'boss.five').id, blocked: true })).status, 403);
+
+  await set({ blocked: true });
+  assert.deepEqual([await run(a), await run(b), (await ai()).available], [403, 200, false]);
+  await set({ allowance: 2 });
+  assert.deepEqual([await run(a), await run(a), await run(a), (await ai()).left], [200, 200, 402, 0]);
+  await boss('PUT', 'ai-limits', { id, restart: true });
+  assert.equal((await ai()).left, 2);
+  await set({ cap: 3000 }); // two requests of 1000 so far
+  assert.deepEqual([await run(a), await run(a), await run(b)], [200, 429, 200]);
+  await set({ allowance: 0 });
+  assert.equal(await run(a), 402);
+  await set({});
+  await a('POST', 'chat', { message: 'hello', today: '2026-12-27' });
+  const { days } = (await boss('GET', 'ai-daily')).body;
+  assert.deepEqual(days.filter((d) => d.id === id).map((d) => [d.feature, d.requests, d.tokens, d.cost]).sort(), [['analysis', 3, 3600, 3000], ['chat', 1, 1200, 1000]]);
+  assert.equal((await boss('PUT', 'ai-limits', { everyone: true, cap: 6000 })).status, 200); // 6 requests so far
+  assert.deepEqual([await run(a), await run(b)], [429, 429]);
+  assert.equal((await boss('GET', 'ai-daily')).body.cap, 6000);
+  await boss('PUT', 'ai-limits', { everyone: true, cap: null });
+  assert.equal(await run(b), 200);
+});
+
+test('Stripe links must be Stripe pages', () => {
+  assert.equal(stripeLink(' https://buy.stripe.com/test_abc123?x=1 '), 'https://buy.stripe.com/test_abc123');
+  assert.equal(stripeLink(''), null);
+  for (const x of ['http://buy.stripe.com/a', 'https://buy.stripe.com.evil.com/a', 'https://evil.com/buy.stripe.com', 'https://u@buy.stripe.com/a', 'javascript:alert(1)', 'sk_live_x', 'https://billing.stripe.com/p/login/a']) assert.equal(stripeLink(x), undefined, x);
+  assert.equal(stripeLink('https://billing.stripe.com/p/login/abc', true), 'https://billing.stripe.com/p/login/abc');
+});
+
+test('Stripe payments switch Plus on and off', async () => {
+  const secret = 'whsec_test', now = Date.now(), h = createApp(q, { stripe: true });
+  const person = (ip) => { let cookie = ''; return async (method, route, body) => { const r = await h({ method, route, body, query: new URLSearchParams(), cookieHeader: cookie, ip, contentType: 'application/json' }); if (r.setCookie) cookie = r.setCookie.split(';')[0]; return r; }; };
+  const send = async (type, object, { key = secret, t = Math.floor(now / 1000), change = (x) => x } = {}) => {
+    const raw = JSON.stringify({ type, data: { object } }), sig = createHmac('sha256', key).update(`${t}.${raw}`).digest('hex');
+    return (await stripeHook(q, secret, change(raw), `t=${t},v1=${sig},v0=x`, now)).status;
+  };
+  const a = person('120'), b = person('121'), boss = person('122');
+  await a('POST', 'signup', { username: 'paula', password: pw }); await b('POST', 'signup', { username: 'quinn', password: pw }); await boss('POST', 'signup', { username: 'boss.six', password: pw });
+  await q(`update users set is_admin=true where username='boss.six'`);
+  const boot = async (p) => (await p('GET', 'bootstrap')).body, [{ id }] = await q(`select id from users where username='paula'`);
+  assert.equal((await a('PUT', 'pay-pages', { month: 'https://buy.stripe.com/abc' })).status, 403);
+  assert.equal((await a('GET', 'pay-pages')).status, 403);
+  assert.equal((await boss('PUT', 'pay-pages', { month: 'https://evil.com/abc' })).status, 400);
+  assert.equal((await boss('PUT', 'pay-pages', { month: 'https://buy.stripe.com/abc', year: null, portal: 'https://billing.stripe.com/p/login/xyz' })).status, 200);
+  assert.deepEqual((await boot(a)).pay, { month: `https://buy.stripe.com/abc?client_reference_id=${id}`, year: null, portal: null });
+
+  const day = (n) => Math.floor(now / 1000) + n * 86400, iso = (n) => new Date(day(n) * 1000).toISOString().slice(0, 10), plan = async () => { const { user } = await boot(a); return [user.plan, user.paid]; };
+  const invoice = (sub, n) => ({ parent: { subscription_details: { subscription: sub } }, lines: { data: [{ period: { end: day(n) } }] } }), bought = { mode: 'subscription', subscription: 'sub_1', client_reference_id: id };
+  assert.equal(await send('checkout.session.completed', bought, { key: 'wrong' }), 400);
+  assert.equal(await send('checkout.session.completed', bought, { t: day(-1) }), 400);
+  assert.equal(await send('invoice.paid', invoice('sub_1', 30), { change: (x) => x.replace('sub_1', 'sub_2') }), 400);
+  assert.equal((await stripeHook(q, undefined, '{}', '', now)).status, 503);
+  assert.equal((await stripeHook(q, secret, '{}', undefined, now)).status, 400);
+
+  assert.equal(await send('invoice.paid', invoice('sub_1', 30)), 200); // may come before the checkout message
+  assert.deepEqual(await plan(), ['free', null]);
+  await send('checkout.session.completed', bought); await send('checkout.session.completed', bought);
+  assert.deepEqual(await plan(), ['plus', iso(30)]);
+  assert.equal((await boot(b)).user.plan, 'free');
+  assert.deepEqual((await boot(a)).pay, { month: null, year: null, portal: 'https://billing.stripe.com/p/login/xyz' });
+  await send('invoice.paid', { subscription: 'sub_1', lines: { data: [{ period: { end: day(60) } }] } }); await send('invoice.paid', invoice('sub_1', 30)); // older style, then a late one
+  assert.deepEqual(await plan(), ['plus', iso(60)]);
+  await boss('PUT', 'users', { id, plan: 'free' }); // what was paid for stays
+  assert.deepEqual(await plan(), ['plus', iso(60)]);
+  await send('customer.subscription.deleted', { id: 'sub_1' });
+  assert.deepEqual(await plan(), ['free', null]);
+
+  await send('checkout.session.completed', { ...bought, subscription: 'sub_3' }); await send('invoice.paid', invoice('sub_3', -2));
+  assert.equal((await plan())[0], 'plus'); // grace while Stripe retries
+  await q(`update users set stripe_until=current_date-4 where id=$1`, [id]);
+  assert.equal((await plan())[0], 'free');
+  await boss('PUT', 'users', { id, plan: 'plus' }); await send('customer.subscription.deleted', { id: 'sub_3' });
+  assert.equal((await plan())[0], 'plus'); // a gift outlives the subscription
+  await send('checkout.session.completed', { ...bought, subscription: 'sub_4', client_reference_id: randomUUID() });
+  assert.equal((await q(`select 1 from stripe_subs where id='sub_4'`)).length, 0);
+});
+
+test('no app route is hidden behind a separate function', () => {
+  // Vercel serves api/<name>.js before the app sees /api/<name>.
+  const files = readdirSync(new URL('../api', import.meta.url)).map((f) => f.replace(/\.js$/, ''));
+  const names = [...readFileSync(new URL('../lib/app.js', import.meta.url), 'utf8').matchAll(/async '[A-Z]+ ([\w-]+)'/g)].map((m) => m[1]);
+  assert.ok(names.length > 20 && files.includes('stripe'));
+  assert.deepEqual(names.filter((n) => files.includes(n)), []);
 });
