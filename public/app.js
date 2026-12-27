@@ -16,7 +16,7 @@ const caps = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const monthName = (m, o = { month: 'long', year: 'numeric' }) => caps(new Date(`${m}-01T12:00`).toLocaleDateString(LOCALE, o).replace(/\s+г\.$/, ''));
 const dayName = (d) => d === today() ? tr`Today` : caps(new Date(`${d}T12:00`).toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'long' }));
 
-const S = { data: null, tab: 'overview', month: today().slice(0, 7), cur: 'EUR', tx: [], filter: null, review: null, auth: 'signup', users: [], check: null, chat: [] };
+const S = { data: null, tab: 'overview', month: today().slice(0, 7), cur: 'EUR', tx: [], filter: null, review: null, auth: 'signup', users: [], usage: [], check: null, chat: [], analyses: {} };
 
 function money(cents, cur = S.cur) {
   try { return new Intl.NumberFormat(LOCALE, { style: 'currency', currency: cur }).format(cents / 100); }
@@ -29,6 +29,7 @@ async function api(method, route, body, query = '') {
   } catch { throw new Error(tr`No connection. Check your internet and try again.`); }
   const out = await res.json().catch(() => ({ error: tr`Something went wrong. Please try again.` }));
   if (res.status === 401 && route !== 'login') { S.data = null; if (sheet.open) sheet.close(); render(); }
+  if (res.status === 402) setTimeout(() => plansSheet(out.error));
   if (!res.ok) throw Object.assign(new Error(out.error), { status: res.status });
   return out;
 }
@@ -40,7 +41,7 @@ function toast(text, action, run) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => toastEl.classList.remove('on'), action ? 7000 : 3500);
 }
-const attempt = async (fn) => { try { await fn(); } catch (e) { toast(e.message); } };
+const attempt = async (fn) => { try { await fn(); } catch (e) { if (e.status !== 402) toast(e.message); } };
 
 /** Wires a form: disables its submit button while running and shows errors in place. */
 function onSubmit(form, fn) {
@@ -88,7 +89,7 @@ const svg = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>
 function render() {
   if (!S.data) return renderLanding();
   const tab = (id, label) => `<button data-tab="${id}" ${S.tab === id ? 'aria-current="page"' : ''}>${svg(id)}${label}</button>`;
-  app.innerHTML = tr`<main>${{ overview, activity, categories, more, importer, users, chat }[S.tab]()}</main>
+  app.innerHTML = tr`<main>${{ overview, activity, categories, more, importer, users, subs, chat }[S.tab]()}</main>
     <nav class="bar"><div>${tab('overview', tr`Overview`)}${tab('activity', tr`Activity`)}
     <button class="add" data-add aria-label="Add money in or out">${svg('add')}</button>
     ${tab('categories', tr`Categories`)}${tab('more', tr`More`)}</div></nav>`;
@@ -211,15 +212,15 @@ async function reviewSheet(f) {
   });
 }
 /** Charts and payments behind one recommendation. */
-async function adviceSheet(ref) {
-  const [type, i] = ref.split('.'), cur = S.data.user.currency, habit = type === 'habit' && S.check.habits[+i], tip = type === 'tip' && S.data.ai.tips[+i];
+async function adviceSheet(ref, item) {
+  const [type, i] = ref.split('.'), cur = S.data.user.currency, habit = type === 'habit' && S.check.habits[+i], tip = item ?? (type === 'tip' && S.data.ai.tips[+i]), asked = item ? today() : S.data.ai.date;
   if (!habit && !tip) return;
   const spend = S.data.categories.filter((c) => c.kind === 'expense');
   let id = habit ? habit.category_id : tip.category_id ?? categoryIn(`${tip.title} ${tip.why}`, spend.map((c) => ({ id: c.id, names: [c.name, storedName(c.name)] })));
   if (id !== 'none' && !catOf(id)) id = null;
-  const from = habit ? S.check.month : S.data.ai.date.slice(0, 7);
+  const from = habit ? S.check.month : asked.slice(0, 7);
   const months = habit ? [shift(from, -1), from] : [shift(from, -2), shift(from, -1), from];
-  const month = habit || +S.data.ai.date.slice(8) >= 20 ? from : shift(from, -1);
+  const month = habit || +asked.slice(8) >= 20 ? from : shift(from, -1);
   const doubtful = new Set(habit ? S.check.fixes.filter((f) => f.out).map((f) => f.merchant) : []);
   const rows = (await Promise.all(months.map((m) => api('GET', 'transactions', null, `?month=${m}`)))).flat()
     .filter((t) => t.kind === 'expense' && !t.own && t.currency === cur && (!id || (t.category_id ?? 'none') === id) && !doubtful.has(merchantKey(t.note)));
@@ -250,25 +251,97 @@ async function setLimit(h) {
   const c = catOf(h.category_id);
   try { await api('PUT', 'categories', { id: c.id, name: storedName(c.name), emoji: c.emoji, goal: h.limit }); toast(tr`Limit set for ${c.name}`); } finally { await refresh(); }
 }
+const PLANS = () => tr`<div class="plans">
+  <section class="card"><h3>Free</h3><p><b>€0</b></p><ul><li>Spending, income, savings and limits</li><li>Revolut import, as often as you like</li><li>Salary forecast and spending check</li><li>10 AI requests a month</li></ul></section>
+  <section class="card plus"><h3>✨ Plus</h3><p><b>€3.99 a month</b> or €29 a year</p><ul><li>Everything in Free</li><li>AI chat, up to 30 messages a day</li><li>AI advice and all five analyses every day</li><li>AI sorting for every import</li><li>Bill scanner, up to 15 a day</li></ul></section></div>`;
+function plansSheet(reason) {
+  const plus = S.data?.user.plan === 'plus';
+  openSheet(tr`<div class="advice">${head(tr`Plans`)}${reason ? `<p><b>${esc(T(reason))}.</b></p>` : ''}
+    ${plus ? tr`<p>You have Plus.</p>` : ''}${PLANS()}
+    ${plus ? '' : tr`<p class="soft">Plus can’t be bought yet: payments are coming later. Your free AI requests start again on the 1st of each month.</p>`}</div>`);
+  sheet.scrollTop = 0;
+}
+const ANALYSES = {
+  plan: ['📅', tr`Plan until payday`, tr`How much for what`],
+  change: ['📈', tr`Why is it different?`, tr`This month against the last`],
+  regular: ['🔁', tr`Regular payments`, tr`Forgotten subscriptions`],
+  small: ['☕', tr`Small purchases`, tr`Where they add up`],
+  budget: ['🎯', tr`Build a budget`, tr`Limits you can set in one tap`],
+};
+/** Runs one AI analysis. The answer is kept until the numbers change, so opening it again costs nothing. */
+async function analysisSheet(kind) {
+  const [emoji, name] = ANALYSES[kind], key = JSON.stringify([S.data.totals, S.data.categories, S.check.forecast, today()]);
+  const title = `${emoji} ${name}`;
+  if (S.analyses[kind]?.key === key) { showAnalysis(title, S.analyses[kind].result); return; }
+  openSheet(tr`<div class="advice">${head(title)}<p class="soft" role="status">⏳ Looking at your numbers…</p></div>`);
+  const waiting = sheet.firstChild;
+  try {
+    if (!S.data.ai.on) { await api('PUT', 'ai', { on: true }); S.data.ai.on = true; }
+    const result = await api('POST', 'analysis', { kind, today: today(), lang: LANG });
+    S.analyses[kind] = { key, result };
+    if (sheet.open && sheet.firstChild === waiting) showAnalysis(title, result);
+  } catch (e) {
+    if (sheet.open && sheet.firstChild === waiting) $('[role=status]', sheet).textContent = T(e.message); else throw e;
+  }
+}
+function showAnalysis(title, r) {
+  const cur = S.data.user.currency, whole = (c) => money(Math.round(c / 100) * 100, cur).replace(/[.,]00(?!\d)/, '');
+  const label = (id) => { const c = catOf(id); return c ? `${c.emoji} ${c.name}` : `❔ ${tr`Uncategorised`}`; };
+  const [now, ref] = { plan: [tr`Plan`, tr`Usual spending`], change: r.months ? r.months.map((m) => esc(monthName(m, { month: 'long' }))).reverse() : [], budget: [tr`New limit`, tr`Now`] }[r.kind] ?? [];
+  const widest = Math.max(1, ...r.bars.flatMap((b) => [b.now, b.ref ?? 0])), bar = (k, x) => `<i class="${k}" style="width:${Math.max(0, x / widest * 100)}%"></i>`;
+  const planned = r.items.reduce((n, x) => n + (x.amount ?? 0) * 100, 0), usual = r.bars.reduce((n, b) => n + (b.ref ?? 0), 0);
+  const fact = {
+    plan: () => tr`${whole(r.available)} for ${r.left} days, until ${esc(dayName(r.until))}. Planned ${whole(planned)}, ${whole(Math.max(0, r.available - planned))} kept in reserve.`,
+    change: () => (r.day ? tr`${whole(r.before)} then, ${whole(r.total)} now. Both months up to day ${r.day}.` : tr`${whole(r.before)} then, ${whole(r.total)} now.`),
+    regular: () => tr`${whole(r.total)} a month, ${whole(r.total * 12)} a year.`,
+    small: () => tr`${r.n} payments under ${whole(1000)} in 30 days: ${whole(r.total)}.`,
+    budget: () => (r.income ? tr`Limits together ${whole(planned)}, now ${whole(usual)}. Income about ${whole(r.income)}.` : tr`Limits together ${whole(planned)}, now ${whole(usual)}.`),
+  }[r.kind]();
+  const budget = r.kind === 'budget';
+  openSheet(tr`<form class="analysis">${head(title)}<p><b>${fact}</b></p><p>${esc(r.summary)}</p>
+    <section>${now ? `<p class="small soft"><i class="dot k-expense"></i>${now} <i class="dot k-rest" style="margin-left:12px"></i>${ref}</p>` : ''}
+      ${r.bars.map((b) => `<div class="shop"><span class="row"><span class="grow clip small">${esc(label(b.id))}${b.n && !now ? ` <span class="soft">×${b.n}</span>` : ''}</span><span class="num small"><b>${whole(b.now)}</b>${now ? ` <span class="soft">/ ${whole(b.ref)}</span>` : ''}</span></span>
+        <span class="pair">${bar('k-expense', b.now)}${now ? bar('k-rest', b.ref) : ''}</span></div>`).join('')}</section>
+    ${r.payments ? tr`<section><h3>Payments that repeat every month</h3><div>${r.payments.map((p) => `<div class="row line"><span class="grow"><span class="clip" style="display:block">${esc(spell(p.merchant))}</span><span class="small soft">${esc(label(p.category_id))} · ${esc(dayName(p.last))}</span></span><b class="num">${money(p.amount, cur)}</b></div>`).join('')}</div></section>` : ''}
+    <section><h3>What the AI suggests</h3><div>${r.items.map((x, i) => budget
+      ? `<label class="check line"><input type="checkbox" name="b${i}" checked><span class="grow"><b>${esc(label(x.category_id))}</b><br><span class="small soft">${esc(x.text)}</span></span><b class="num">${whole(x.amount * 100)}</b></label>`
+      : `<button type="button" class="row line open" data-item="${i}"><span class="grow"><b>${esc(x.title || label(x.category_id))}</b><br><span class="small soft">${esc(x.text)}</span></span>${x.amount ? `<b class="num">${r.kind === 'small' ? '−' : ''}${whole(x.amount * 100)}</b>` : ''}<span class="soft" aria-hidden="true">›</span></button>`).join('')}</div></section>
+    <p class="small soft">The app worked out the sums; the suggestions come from AI and can be wrong.</p>
+    ${budget ? tr`<div class="sheetfoot"><p class="error" role="alert"></p><button class="btn wide" type="submit">🎯 Set the ticked limits</button></div>` : ''}</form>`);
+  sheet.scrollTop = 0;
+  const form = $('form', sheet);
+  sheet.querySelectorAll('[data-item]').forEach((b) => { b.onclick = () => { const x = r.items[+b.dataset.item]; attempt(() => adviceSheet('item', { title: x.title || label(x.category_id), why: x.text, category_id: x.category_id, save: r.kind === 'small' ? x.amount : null })); }; });
+  onSubmit(form, async (v) => {
+    const chosen = r.items.filter((x, i) => v[`b${i}`] && catOf(x.category_id));
+    if (!chosen.length) { sheet.close(); return; }
+    try {
+      for (const x of chosen) { const c = catOf(x.category_id); await api('PUT', 'categories', { id: c.id, name: storedName(c.name), emoji: c.emoji, goal: x.amount * 100 }); }
+      sheet.close(); toast(tr`Limits set: ${chosen.length}`);
+    } finally { await refresh(); }
+  });
+}
 const looseCount = () => S.data.totals.reduce((n, t) => n + (t.kind === 'expense' && !t.category_id ? t.n : 0), 0);
 function tips() {
-  const { available, on, tips: list, date } = S.data.ai;
+  const { available, on, tips: list, date, left, free } = S.data.ai;
   if (!available) return '';
   const loose = looseCount();
   return tr`<section class="card"><h2>AI helper</h2>
-    <button class="btn" data-tab="chat">Ask: can I afford it?</button>
+    <button class="btn" data-tab="chat">💬 Ask: can I afford it?</button>
     ${list ? tr`<div>${list.map((t, i) => `<button class="row line open" data-advice="tip.${i}"><span class="grow"><b>${esc(t.title)}</b><br><span class="small soft">${esc(t.why)}</span></span>${t.save ? tr`<span class="num small">about ${money(t.save * 100, S.data.user.currency).replace(/[.,]00(?!\d)/, '')}/mo</span>` : ''}<span class="soft" aria-hidden="true">›</span></button>`).join('')}</div>
     <p class="small soft">AI estimates from ${esc(date === today() ? tr`today` : dayName(date))}. They can be wrong. Tap one to see the payments.</p>` : ''}
-    ${loose ? tr`<button class="btn quiet" data-ai="sort">Sort ${loose} uncategorised</button>` : ''}
-    <button class="btn quiet" data-ai="get">${list ? tr`Update my advice` : tr`Get AI advice`}</button>
-    ${on ? tr`<button class="link small soft" data-ai="off">Turn off advice and delete it</button>`
-      : tr`<p class="small soft">Advice sends monthly totals per category to DeepSeek, an AI company in China. It never sends your name, notes, shops, or the names of categories you created.</p>`}</section>`;
+    ${loose ? tr`<button class="btn quiet" data-ai="sort">🪄 Sort ${loose} uncategorised</button>` : ''}
+    <button class="btn quiet" data-ai="get">${list ? tr`🔄 Update my advice` : tr`✨ Get AI advice`}</button>
+    <div><h3>Look closer</h3></div>
+    <div class="tiles">${Object.entries(ANALYSES).map(([id, [emoji, name, hint]]) => `<button class="btn quiet" data-analysis="${id}"><span aria-hidden="true">${emoji}</span><b>${name}</b><span class="small soft">${hint}</span></button>`).join('')}</div>
+    <p class="small soft">Sends totals per category, how many payments they hold and your salary forecast to an external AI service outside the EU. It never sends your name, notes, shops, a list of your payments, or the names of categories you created. <a href="/privacy.html">Privacy</a></p>
+    ${left === null ? '' : tr`<p class="small">${left} of ${free} free AI requests left this month. <button class="link" data-plans>See Plus</button></p>`}
+    ${on ? tr`<button class="link small soft" data-ai="off">Turn off advice and delete it</button>` : ''}</section>`;
 }
 /* ---------- chat ---------- */
 function chat() {
   const intro = tr`<section class="card"><p>Ask things like “Can I afford a €600 holiday?” or tell me “I spent 12 on lunch yesterday”.</p>
-    <p class="small soft">Sends your question, monthly totals per category and your forecast (salary date and amount, expected spending) to DeepSeek, an AI company in China. Please don’t type names or account numbers. The chat is not saved.</p>
-    ${S.data.ai.on ? '' : tr`<button class="btn" id="chaton">Turn on AI chat</button>`}</section>`;
+    <p class="small soft">Sends your question, monthly totals per category and your forecast (salary date and amount, expected spending) to an external AI service outside the EU. Please don’t type names or account numbers. The chat is not saved.</p>
+    ${S.data.ai.on ? '' : tr`<button class="btn" id="chaton">✨ Turn on AI chat</button>`}</section>`;
   const open = S.check.fixes.length;
   return tr`<h1>Ask about your money</h1>${intro}
     ${open ? `<button class="btn quiet" data-tab="overview">${open === 1 ? tr`1 total needs checking first, or answers may be off` : tr`${open} totals need checking first, or answers may be off`}</button>` : ''}
@@ -313,7 +386,7 @@ async function shrink(file) {
   return canvas.toDataURL('image/jpeg', 0.75);
 }
 function scanSheet() {
-  openSheet(tr`<form>${head(tr`Scan a bill`)}<p>The photo is sent to DeepSeek, an AI company in China, to read the total. It is not saved.</p>
+  openSheet(tr`<form>${head(tr`Scan a bill`)}<p>The photo is sent to an external AI service outside the EU, to read the total. It is not saved.</p>
     <p class="soft small">Fold or cover any names, card numbers or addresses first.</p>
     <img id="shot" alt="The photo that will be sent" hidden>
     <div><input type="file" id="photo" accept="image/*"><label class="btn quiet filebtn" for="photo">Take or choose a photo</label></div>
@@ -337,12 +410,12 @@ function scanSheet() {
 function sortSheet(shops, fresh, save) {
   if (!shops.length) { toast(tr`The rest are transfers or your own entries. Those are not sent to AI, so sort them by hand.`); return; }
   openSheet(tr`<form>${head(tr`Sort with AI`)}
-    <p>These shop names will be sent to DeepSeek, an AI company in China. No amounts, dates or details about you.</p>
+    <p>These shop names will be sent to an external AI service outside the EU. No amounts, dates or details about you.</p>
     <p class="soft small">Untick any that are a person’s name. The likely ones are already unticked. Transfers are never sent.</p>
     <div>${shops.map((s, i) => `<label class="check"><input type="checkbox" name="m${i}" ${s.person ? '' : 'checked'}><span class="clip">${esc(s.merchant)}</span></label>`).join('')}</div>
     <p class="error" role="alert"></p><div class="sheetfoot"><button class="btn wide" type="submit"></button></div></form>`);
   const form = $('form', sheet), btn = $('[type=submit]', form), chosen = () => shops.filter((_, i) => form[`m${i}`].checked).map((s) => s.merchant);
-  const label = () => { btn.textContent = tr`Send ${chosen().length} names and sort`; };
+  const label = () => { btn.textContent = tr`🪄 Send ${chosen().length} names and sort`; };
   form.onchange = label; label();
   onSubmit(form, async () => {
     const merchants = chosen();
@@ -409,7 +482,7 @@ function activity() {
   return tr`${monthHeader()}${currencyTabs()}
     ${f ? tr`<div class="card row" style="display:flex"><span class="grow clip">${esc(f === 'none' ? '❔ Uncategorised' : `${catOf(f)?.emoji} ${catOf(f)?.name}`)} · <b class="num">${money(list.reduce((n, t) => n + t.amount, 0))}</b></span><button class="link" data-clear>Show all</button></div>`
       : loose ? tr`<button class="btn quiet" data-filter="none">Show ${loose} uncategorised</button>` : ''}
-    ${S.data.ai.available && loose ? tr`<button class="btn quiet" data-ai="sort">Sort with AI</button>` : ''}
+    ${S.data.ai.available && loose ? tr`<button class="btn quiet" data-ai="sort">🪄 Sort with AI</button>` : ''}
     ${[...days].map(([d, txs]) => `<h2 class="day">${esc(dayName(d))}</h2><section class="card list">${txs.map(txRow).join('')}</section>`).join('')
       || tr`<section class="card"><p class="soft">Nothing recorded this month.</p></section>`}
     <button class="btn quiet" data-tab="importer">Import Revolut statement</button>`;
@@ -445,9 +518,11 @@ function more() {
     <section class="card"><h2>Language</h2><div class="seg" role="group" aria-label="Language">${langButtons()}</div></section>
     <section class="card"><h2>Your data</h2><label class="field">Main currency<select id="currency">${[...new Set([u.currency, ...CURRENCIES])].map((c) => `<option ${c === u.currency ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
       <button class="btn quiet" id="export">Download everything as CSV</button></section>
-    ${u.admin ? tr`<section class="card"><h2>Users</h2><p class="soft">Add people, change their passwords or remove them.</p><button class="btn quiet" data-tab="users">Manage users</button></section>` : ''}
+    ${u.admin ? tr`<section class="card"><h2>Users</h2><p class="soft">Add people, change their passwords or remove them.</p><button class="btn quiet" data-tab="users">Manage users</button><button class="btn quiet" data-tab="subs">Subscriptions</button></section>` : ''}
+    <section class="card"><h2>Your plan</h2><p>${u.plan === 'plus' ? tr`✨ Plus${u.until ? tr` until ${esc(shortDate(u.until))}` : ''}` : tr`Free, with ${S.data.ai.left} of ${S.data.ai.free} AI requests left this month`}</p><button class="btn quiet" data-plans>Compare plans</button></section>
     <section class="card"><h2>Account</h2><p class="soft">Signed in as ${esc(u.username)}</p>
       <button class="btn quiet" id="pw">Change password</button><button class="btn quiet" id="logout">Log out</button>
+      <a class="link small" href="/privacy.html">Privacy</a>
       <button class="btn danger" id="del">Delete account</button></section>`;
 }
 
@@ -460,9 +535,62 @@ function users() {
     <button class="btn" id="adduser">Add user</button>
     <section class="card list">${S.users.map((u) => u.admin
       ? tr`<div class="row line"><span class="grow clip">${esc(u.username)}</span><span class="soft small">Admin</span></div>`
-      : tr`<button class="tx row" data-user="${u.id}"><span class="grow"><span class="clip" style="display:block">${esc(u.username)}</span><span class="small soft">Joined ${esc(u.created)}</span></span><span class="soft small">Manage</span></button>`).join('') || tr`<p class="soft line">Loading…</p>`}</section>`;
+      : tr`<button class="tx row" data-user="${u.id}"><span class="grow"><span class="clip" style="display:block">${esc(u.username)}</span><span class="small soft">${u.plan === 'plus' ? '✨ Plus · ' : ''}Joined ${esc(u.created)}</span></span><span class="soft small">Manage</span></button>`).join('') || tr`<p class="soft line">Loading…</p>`}</section>`;
 }
-async function loadUsers() { S.users = await api('GET', 'users'); if (S.tab === 'users') render(); }
+const planLine = (u) => (u.admin ? tr`Admin, always Plus` : u.plan === 'plus' ? (u.until ? tr`Plus until ${esc(shortDate(u.until))}` : tr`Plus, no end date`) : u.until ? tr`Free, Plus ended ${esc(shortDate(u.until))}` : tr`Free`);
+const shortDate = (d) => new Date(`${d}T12:00`).toLocaleDateString(LOCALE, { day: 'numeric', month: 'short', year: 'numeric' });
+/** Adds up AI use, for one account or all, for one month or all time. */
+const usageOf = (id, month) => S.usage.reduce((o, x) => ((id && x.id !== id) || (month && x.month !== month) ? o
+  : { requests: o.requests + x.requests, tokens: o.tokens + x.input + x.output, input: o.input + x.input, output: o.output + x.output, cost: o.cost + x.cost }), { requests: 0, tokens: 0, input: 0, output: 0, cost: 0 });
+const count = (n) => new Intl.NumberFormat(LOCALE).format(n);
+/** Millionths of a US dollar. Single requests cost a fraction of a cent, so small sums get more digits. */
+const dollars = (micros) => new Intl.NumberFormat(LOCALE, { style: 'currency', currency: 'USD', maximumFractionDigits: micros && micros < 1e6 ? 4 : 2 }).format(micros / 1e6);
+function subs() {
+  const thisMonth = new Date().toISOString().slice(0, 7), all = usageOf(null, thisMonth), ever = usageOf();
+  const people = S.users.filter((u) => !u.admin), plus = people.filter((u) => u.plan === 'plus'), soon = addMonths(today(), 0, 14);
+  const ending = plus.filter((u) => u.until && u.until <= soon).length;
+  const rank = (u) => (u.admin ? 3 : u.plan !== 'plus' ? 2 : u.until ? 0 : 1);
+  const list = [...S.users].sort((a, b) => rank(a) - rank(b) || (a.until ?? '').localeCompare(b.until ?? '') || a.username.localeCompare(b.username));
+  return tr`<h1>Subscriptions</h1><p class="soft">Payments are not connected yet, so you change plans by hand here.</p>
+    <section class="card"><div class="stats"><div><span class="soft small">Plus</span><b class="num">${plus.length}</b></div><div><span class="soft small">Free</span><b class="num">${people.length - plus.length}</b></div><div><span class="soft small">Ending in 14 days</span><b class="num">${ending}</b></div></div></section>
+    <section class="card"><h2>AI use, all accounts</h2>
+      <div class="stats"><div><span class="soft small">Requests</span><b class="num">${count(all.requests)}</b></div><div><span class="soft small">Tokens</span><b class="num">${count(all.tokens)}</b></div><div><span class="soft small">Cost</span><b class="num">${dollars(all.cost)}</b></div></div>
+      <p class="small soft">This month. Since counting began: ${count(ever.tokens)} tokens, ${dollars(ever.cost)}.</p>
+      <p class="small soft">Costs are estimates in US dollars from the provider’s price list. The provider’s bill is what counts.</p></section>
+    <section class="card list">${list.map((u) => {
+      const mine = usageOf(u.id, thisMonth);
+      const inner = `<span class="grow"><span class="clip" style="display:block">${esc(u.username)}</span><span class="small soft">${planLine(u)}</span><span class="small soft" style="display:block">${u.admin || u.plan === 'plus' ? tr`AI requests this month: ${u.used}` : tr`AI requests this month: ${u.used} of ${S.data.ai.free}`}</span></span><span class="num small" style="text-align:right">${dollars(mine.cost)}<br><span class="soft">${tr`${count(mine.tokens)} tokens`}</span></span>`;
+      return `<button class="tx row" data-sub="${u.id}">${inner}<span class="soft" aria-hidden="true">›</span></button>`;
+    }).join('') || tr`<p class="soft line">Loading…</p>`}</section>`;
+}
+/** Same day n months on, or the last day of a shorter month; plus some days. */
+function addMonths(date, n, days = 0) {
+  const [y, m, d] = date.split('-').map(Number);
+  return iso(new Date(y, m - 1 + n, Math.min(d, new Date(y, m + n, 0).getDate()) + days));
+}
+function subSheet(u) {
+  const months = S.usage.filter((x) => x.id === u.id), total = usageOf(u.id);
+  const use = tr`<section class="usage"><h3>AI use</h3>${months.length ? tr`<div class="scroll"><table><thead><tr><th scope="col">Month</th><th scope="col">Requests</th><th scope="col">Tokens in</th><th scope="col">Tokens out</th><th scope="col">Cost</th></tr></thead><tbody>
+    ${[...months.map((x) => [esc(monthName(x.month, { month: 'short', year: 'numeric' })), x]), ...(months.length > 1 ? [[tr`Total`, total]] : [])].map(([name, x]) => `<tr><td>${name}</td><td class="num">${count(x.requests)}</td><td class="num">${count(x.input)}</td><td class="num">${count(x.output)}</td><td class="num">${dollars(x.cost)}</td></tr>`).join('')}</tbody></table></div>` : tr`<p class="small soft">No AI use counted yet.</p>`}</section>`;
+  if (u.admin) { openSheet(tr`<div class="advice">${head(u.username)}<p class="soft">${planLine(u)}</p>${use}</div>`); return; }
+  const active = u.plan === 'plus';
+  openSheet(tr`<form>${head(u.username)}<p class="soft">${planLine(u)}${active && u.since ? tr`, since ${esc(shortDate(u.since))}` : ''}</p>
+    <label class="field">Current plan<select name="plan"><option value="free" ${active ? '' : 'selected'}>Free</option><option value="plus" ${active ? 'selected' : ''}>✨ Plus</option></select></label>
+    <div id="untilbox"><label class="field">Last day of Plus (optional)<input type="date" name="until" min="${today()}" value="${active ? u.until ?? '' : ''}"></label>
+      <div class="chips"><button type="button" data-more="1">+1 month</button><button type="button" data-more="12">+1 year</button><button type="button" data-more="0">No end date</button></div>
+      <p class="small soft">After that day the account goes back to Free by itself. Nothing is deleted.</p></div>
+    ${use}
+    <p class="error" role="alert"></p><button class="btn" type="submit">Save</button></form>`);
+  const form = $('form', sheet), box = $('#untilbox', form), plan = $('[name=plan]', form), until = $('[name=until]', form);
+  const show = () => { box.hidden = plan.value !== 'plus'; };
+  plan.onchange = show; show();
+  form.querySelectorAll('[data-more]').forEach((b) => { b.onclick = () => { const n = +b.dataset.more; until.value = n ? addMonths(until.value > today() ? until.value : today(), n) : ''; }; });
+  onSubmit(form, async () => {
+    await api('PUT', 'users', { id: u.id, plan: plan.value, until: plan.value === 'plus' ? until.value || null : null });
+    sheet.close(); await loadUsers(); toast(tr`Plan changed for ${u.username}`);
+  });
+}
+async function loadUsers() { [S.users, S.usage] = await Promise.all([api('GET', 'users'), api('GET', 'usage')]); if (S.tab === 'users' || S.tab === 'subs') render(); }
 // Shown as plain text on purpose: the admin has to read it out or copy it to someone.
 const passwordField = (label, user = '') => `<label class="field">${label}<input name="password" required minlength="8" maxlength="200" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" data-strength="${esc(user)}"><span class="strength" aria-live="polite"></span></label>`;
 function addUserSheet() {
@@ -479,7 +607,9 @@ function userSheet(u) {
   openSheet(tr`<form>${head(u.username)}${passwordField(tr`New password (at least 8 characters)`, u.username)}
     <p class="small soft">This logs them out everywhere. Give them the new password yourself.</p>
     <p class="error" role="alert"></p><button class="btn" type="submit">Change password</button>
+    <button class="btn quiet" type="button" id="plan">Subscription</button>
     <button class="btn danger" type="button" id="rm">Remove user</button></form>`);
+  $('#plan', sheet).onclick = () => subSheet(u);
   onSubmit($('form', sheet), async (f) => { await api('PUT', 'users', { id: u.id, password: f.password }); sheet.close(); toast(tr`Password changed for ${u.username}`); });
   $('#rm', sheet).onclick = () => {
     openSheet(tr`<form>${head(tr`Remove ${u.username}?`)}<p>This permanently deletes their account and all their payments, categories and goals. It can’t be undone.</p>
@@ -502,7 +632,7 @@ function importer() {
   const n = groups.reduce((x, g) => x + (g.pick === 'skip' ? 0 : g.items.length), 0);
   const notes = [skipped.unfinished && tr`${skipped.unfinished} unfinished or reversed`, skipped.savings && tr`${skipped.savings} savings-side copies`].filter(Boolean);
   return tr`<h1>Check before saving</h1><p class="soft">Payments to the same place are grouped. Fix any category now and it is remembered next time.${notes.length ? tr` Left out: ${notes.join(', ')}.` : ''}</p>
-    ${S.data.ai.available && groups.some(canSort) ? tr`<button class="btn quiet" data-ai="sortimport">Sort ${groups.filter(canSort).length} new shops with AI</button>` : ''}
+    ${S.data.ai.available && groups.some(canSort) ? tr`<button class="btn quiet" data-ai="sortimport">🪄 Sort ${groups.filter(canSort).length} new shops with AI</button>` : ''}
     <section class="card list">${groups.map((g, i) => tr`<div class="group ${g.pick === 'skip' ? 'skip' : ''}"><div class="row"><span class="grow"><span class="clip" style="display:block">${esc(g.name)}</span>
       <span class="small soft">${g.items.length === 1 ? g.items[0].date : tr`${g.items.length} payments`}</span></span><b class="num">${g.sum > 0 ? '+' : ''}${money(g.sum, g.currency)}</b></div>
       <select data-group="${i}" aria-label="Category for ${esc(g.name)}">${options(g)}</select></div>`).join('')}</section>
@@ -697,12 +827,13 @@ function renderLanding() {
       <label class="field">Password${up ? tr` (at least 8 characters)` : ''}<input name="password" type="password" required ${up ? 'minlength="8" data-strength=""' : ''} autocomplete="${up ? 'new-password' : 'current-password'}"><span class="strength" aria-live="polite"></span></label>
       ${up ? tr`<label class="field">Main currency<select name="currency">${CURRENCIES.map((c) => `<option>${c}</option>`).join('')}</select></label>` : ''}
       <p class="error" role="alert"></p><button class="btn" type="submit">${up ? tr`Create account` : tr`Log in`}</button>
-      ${up ? tr`<p class="small soft">Keep your password safe. There is no email reset yet.</p>` : ''}</form></section></div></main>`;
+      ${up ? tr`<p class="small soft">Keep your password safe. There is no email reset yet.</p>` : ''}</form></section></div>
+    <h2>Plans</h2>${PLANS()}<p class="small soft">Plus can’t be bought yet: payments are coming later. <a href="/privacy.html">Privacy</a></p></main>`;
   app.querySelectorAll('[data-auth]').forEach((b) => { b.onclick = () => { S.auth = b.dataset.auth; renderLanding(); }; });
   onSubmit($('form', app), async (f) => {
     await api('POST', S.auth, f);
     localStorage.setItem('known', '1');
-    Object.assign(S, { tab: 'overview', month: today().slice(0, 7), filter: null, review: null, users: [], chat: [] });
+    Object.assign(S, { tab: 'overview', month: today().slice(0, 7), filter: null, review: null, users: [], usage: [], chat: [], analyses: {} });
     await refresh();
   });
 }
@@ -722,7 +853,7 @@ app.addEventListener('click', (e) => {
   if (!b || !S.data) return;
   const d = b.dataset;
   if ('add' in d) txSheet(null, S.tab === 'activity' && S.filter && catOf(S.filter) ? { kind: catOf(S.filter).kind, category_id: S.filter } : {});
-  else if (d.tab) { S.tab = d.tab; S.filter = null; render(); scrollTo(0, 0); if (d.tab === 'users') attempt(loadUsers); }
+  else if (d.tab) { S.tab = d.tab; S.filter = null; render(); scrollTo(0, 0); if (d.tab === 'users' || d.tab === 'subs') attempt(loadUsers); }
   else if (d.month) attempt(() => setMonth(shift(S.month, +d.month)));
   else if (d.goto) attempt(() => setMonth(d.goto));
   else if (d.cur) { S.cur = d.cur; render(); }
@@ -736,7 +867,9 @@ app.addEventListener('click', (e) => {
       try { await api('POST', 'transactions', { ...a, currency: S.data.user.currency }); a.done = true; await refresh(); toast(tr`Saved`); }
       finally { b.disabled = !!a.done; }
     });
-  } else if (d.advice) attempt(() => adviceSheet(d.advice));
+  } else if ('plans' in d) plansSheet();
+  else if (d.analysis) attempt(() => analysisSheet(d.analysis));
+  else if (d.advice) attempt(() => adviceSheet(d.advice));
   else if ('salary' in d) attempt(salarySheet);
   else if (d.review) attempt(() => reviewSheet(S.check.fixes[+d.review]));
   else if (d.fix) {
@@ -752,6 +885,7 @@ app.addEventListener('click', (e) => {
     b.disabled = true;
     attempt(() => setLimit(S.check.habits[+d.limit]));
   }
+  else if (d.sub) subSheet(S.users.find((u) => u.id === d.sub));
   else if (d.user) userSheet(S.users.find((u) => u.id === d.user));
   else if (d.save) txSheet(null, { kind: 'saving', category_id: d.save });
   else if (d.cat) catSheet(catOf(d.cat));
@@ -804,6 +938,13 @@ const wire = {
 };
 
 document.documentElement.lang = LANG;
+// Only strictly necessary storage is used, so this informs and does not ask for consent.
+if (!localStorage.getItem('notice')) {
+  const box = $('#notice');
+  box.innerHTML = tr`<div><p class="small"><b>🍪 Cookies.</b> This app uses one necessary cookie, <b>session</b>: it keeps you logged in, lasts up to 180 days and is set only by this app. Your browser also remembers your language. No tracking, no ads. <a href="/privacy.html${LANG === 'ru' ? '#cookies-ru' : '#cookies'}">Details</a></p><button class="btn quiet">Got it</button></div>`;
+  box.hidden = false;
+  $('button', box).onclick = () => { localStorage.setItem('notice', '1'); box.remove(); };
+}
 if (localStorage.getItem('known')) S.auth = 'login';
 refresh().then(() => { if (location.hash === '#add') { history.replaceState(null, '', '/'); txSheet(null); } })
   .catch((e) => { if (e.status !== 401) app.innerHTML = tr`<p class="loading">${esc(T(e.message))}<br><button class="link">Try again</button></p>`, $('button', app).onclick = () => location.reload(); });

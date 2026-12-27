@@ -82,3 +82,19 @@ create table if not exists attempts (
 create index if not exists attempts_key on attempts (key, at);
 -- Incomes the user picked as salary for the forecast. Null means the app decides.
 alter table users add column if not exists salary text[];
+-- AI answers used this month on the free plan.
+alter table users add column if not exists ai_month text;
+alter table users add column if not exists ai_used int not null default 0;
+-- Plus can have a last day; after it the account counts as free again. Null means no end.
+alter table users add column if not exists plan_since date;
+alter table users add column if not exists plan_until date;
+-- What each account's AI requests used, per month. Cost is an estimate in millionths of a US dollar.
+create table if not exists ai_usage (
+  user_id uuid not null references users(id) on delete cascade,
+  month text not null,
+  requests int not null default 0,
+  input_tokens bigint not null default 0,
+  output_tokens bigint not null default 0,
+  cost_micros bigint not null default 0,
+  primary key (user_id, month)
+);

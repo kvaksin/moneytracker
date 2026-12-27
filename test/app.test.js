@@ -15,7 +15,8 @@ import { eachPhrase, withHoles, storedName } from '../public/i18n.js';
 import { templates } from './templates.js';
 import { forecast } from '../lib/forecast.js';
 import { analyse, categoryIn } from '../public/advice.js';
-import { deepseek } from '../lib/deepseek.js';
+import { ANALYSES, facts, analysisPrompt, readAnalysis } from '../lib/analyses.js';
+import { deepseek, costOf } from '../lib/deepseek.js';
 import { parseCsv, readStatement, suggest, toCents, storedAmount } from '../public/revolut.js';
 
 const q = await localDb();
@@ -177,6 +178,7 @@ test('AI tips: opt-in, cached, limited', async () => {
   };
   const get = async () => (await u('POST', 'tips', { today: '2026-12-27' }));
   await u('POST', 'signup', { username: 'hugo.private', password: pw });
+  await q(`update users set plan='plus' where username='hugo.private'`);
   await u('POST', 'transactions', tx({ note: 'Secret Shop' }));
   assert.equal((await get()).status, 403);
   await u('PUT', 'ai', { on: true });
@@ -198,7 +200,7 @@ test('DeepSeek request turns thinking off and caps output', async () => {
   assert.equal(deepseek(undefined), null);
   let req;
   const ask = deepseek('test-key', async (url, o) => { req = { url, ...o, body: JSON.parse(o.body) }; return Response.json({ choices: [{ message: { content: 'hi' } }], usage: { total_tokens: 7 } }); });
-  assert.deepEqual(await ask({ system: 's', user: 'u' }), { text: 'hi', tokens: 7 });
+  assert.deepEqual(await ask({ system: 's', user: 'u' }), { text: 'hi', tokens: 7, input: 0, output: 0, cost: 0 });
   assert.equal(req.body.thinking.type, 'disabled');
   assert.equal(req.body.max_tokens, 500);
   await ask({ system: 's', user: 'u', image: 'abc', history: [{ role: 'user', content: 'h' }] });
@@ -274,7 +276,7 @@ test('admin manages users, regular users cannot', async () => {
   assert.equal(boot.user.admin, false);
   assert.equal(boot.categories.length, 15);
   const list = (await a('GET', 'users')).body, nid = list.find((x) => x.username === 'newbie').id;
-  assert.deepEqual(Object.keys(list[0]).sort(), ['admin', 'created', 'id', 'username']);
+  assert.deepEqual(Object.keys(list[0]).sort(), ['admin', 'created', 'id', 'plan', 'since', 'until', 'used', 'username']);
 
   assert.equal((await a('PUT', 'users', { id: nid, password: 'second-pass-2' })).status, 200);
   assert.equal((await n('GET', 'bootstrap')).status, 401);
@@ -461,6 +463,7 @@ test('every phrase has a Russian translation', () => {
   const plainText = /^(\/api|\?|&#|moneytrail-|[mc]\{0\}$|(expense|saving):|.*T12:00$)/;
   for (const t of templates(app)) eachPhrase(withHoles(t.parts), (k) => { if (t.tag) need(k); else if (!plainText.test(k)) missing.add(`untagged: ${k}`); });
   const server = read('../lib/app.js');
+  for (const [, m] of read('../lib/analyses.js').matchAll(/error: '([^']+)'/g)) need(m);
   for (const [, m] of server.matchAll(/(?:bad\(|HttpError\(\d+, |message = |1440, )'([^']+)'/g)) need(m);
   for (const [, m] of read('../public/revolut.js').matchAll(/new Error\('([^']+)'\)/g)) need(m);
   assert.deepEqual([...missing], []);
@@ -607,4 +610,152 @@ test('payments behind a recommendation', () => {
   assert.equal(categoryIn('Spend less', cats), null);
   const tips = readTips('{"tips":[{"title":"a","why":"b","category":"Groceries","save":5},{"title":"c","category":"uncategorised"},{"title":"d","category":"Nope"}]}', [{ id: 'g', kind: 'expense', name: 'Groceries' }]);
   assert.deepEqual(tips.map((x) => x.category_id), ['g', 'none', null]);
+});
+
+test('AI analyses: sums are ours, replies are checked, nothing personal is sent', () => {
+  const cats = [{ id: 'g', kind: 'expense', name: 'Groceries' }, { id: 'h', kind: 'expense', name: 'Loan John' }, { id: 'f', kind: 'expense', name: 'Fun' }], rows = [];
+  const add = (date, kind, merchant, eur, category_id = null) => rows.push({ date, kind, merchant, amount: eur * 100, category_id });
+  add('2026-11-26', 'income', 'employer', 3000); add('2026-12-24', 'income', 'employer', 3000);
+  add('2026-11-24', 'expense', 'landlord', 900, 'h'); add('2026-12-24', 'expense', 'landlord', 900, 'h');
+  for (let d = 1; d <= 27; d++) { const x = String(d).padStart(2, '0'); add(`2026-11-${x}`, 'expense', 'market', 10, 'g'); add(`2026-12-${x}`, 'expense', 'market', 20, 'g'); if (d % 3 === 0) add(`2026-12-${x}`, 'expense', 'secret kiosk', 4, 'f'); }
+  rows.sort((a, b) => (a.date < b.date ? -1 : 1));
+  const data = { rows, paired: [], today: '2026-12-27', ahead: forecast(rows, [], '2026-12-27') };
+  const reply = (items) => JSON.stringify({ summary: 'Look at Custom expense 1', items });
+  for (const kind of ANALYSES) {
+    const p = analysisPrompt(kind, facts(kind, data), cats, 'EUR', 'ru');
+    assert.doesNotMatch(p.user, /john|landlord|market|kiosk|employer|loan/i, kind);
+    assert.match(p.system, /Russian/);
+  }
+  const change = facts('change', data);
+  assert.deepEqual([change.before, change.total], [117000, 90000 + 54000 + 3600]);
+  assert.deepEqual(change.bars.map((b) => [b.id, b.now, b.ref]), [['g', 54000, 27000], ['f', 3600, 0], ['h', 90000, 90000]]);
+  assert.deepEqual(facts('regular', data).payments.map((p) => [p.merchant, p.amount]), [['landlord', 90000]]);
+  const small = facts('small', data);
+  assert.deepEqual([small.n, small.total], [9, 3600]);
+  assert.equal(readAnalysis('small', reply([{ category: 'Fun', title: 't', text: 'x', amount: 500 }]), small, cats).items[0].amount, 36);
+  // A plan can never hand out more than there is.
+  const plan = facts('plan', data), made = readAnalysis('plan', reply([{ category: 'Groceries', amount: 9000 }, { category: 'Fun', amount: 3000 }, { category: 'Fun', amount: 5 }, { category: 'Nope', amount: 5 }]), plan, cats);
+  assert.equal(plan.available, 300000 - 90000 - 4 * 2000 - 2 * 400 - 90000); // the next rent is due the day before the salary
+  assert.equal(made.items.length, 2);
+  assert.ok(made.items.reduce((n, x) => n + x.amount, 0) <= plan.available / 100);
+  assert.equal(made.summary, 'Look at Loan John');
+  // Limits stay between the fixed part and today's spending.
+  const budget = readAnalysis('budget', reply([{ category: 'Custom expense 1', amount: 100 }, { category: 'Groceries', amount: 99999 }]), facts('budget', data), cats);
+  assert.equal(budget.items[0].amount, 900);
+  assert.ok(budget.items[1].amount < 700);
+  assert.ok(facts('plan', { ...data, ahead: null }).error);
+  for (const kind of ANALYSES) assert.ok(facts(kind, { rows: [], paired: [], today: '2026-12-27', ahead: null }).error, kind);
+  for (const junk of ['', '[]', 'null', '{"summary":"x","items":[]}']) assert.equal(readAnalysis('small', junk, small, cats), null);
+});
+
+test('AI analyses need opt-in and are limited', async () => {
+  let calls = 0;
+  const h = createApp(q, { ai: async () => { calls++; return { text: '{"summary":"s","items":[{"category":"Uncategorised","title":"t","text":"x","amount":3}]}', tokens: 1 }; } });
+  let cookie = '';
+  const u = async (method, route, body) => { const r = await h({ method, route, body, query: new URLSearchParams(), cookieHeader: cookie, ip: '90', contentType: 'application/json' }); if (r.setCookie) cookie = r.setCookie.split(';')[0]; return r; };
+  await u('POST', 'signup', { username: 'tilda', password: pw });
+  await q(`update users set plan='plus' where username='tilda'`);
+  const run = (kind) => u('POST', 'analysis', { kind, today: '2026-12-27' });
+  assert.equal((await run('small')).status, 403);
+  await u('PUT', 'ai', { on: true });
+  assert.equal((await run('small')).status, 422);
+  assert.equal((await run('nonsense')).status, 400);
+  assert.equal(calls, 0);
+  await u('POST', 'import', { batch: randomUUID(), rows: [1, 2, 3, 4, 5, 6].map((d) => ({ kind: 'expense', amount: 300, currency: 'EUR', date: `2026-12-1${d}`, note: 'Kiosk', merchant: 'kiosk', key: `s${d}` })) });
+  assert.equal((await run('small')).body.items[0].category_id, 'none');
+  for (let i = 0; i < 14; i++) await run('small');
+  assert.equal((await run('small')).status, 429);
+  assert.equal(calls, 15);
+});
+
+test('free plan: ten AI answers a month, Plus and admins are not capped', async () => {
+  let answer = '{"summary":"s","items":[{"category":"Uncategorised","title":"t","text":"x","amount":3}]}';
+  const h = createApp(q, { ai: async () => ({ text: answer, tokens: 1 }) });
+  const person = (ip) => { let cookie = ''; return async (method, route, body, query = '') => { const r = await h({ method, route, body, query: new URLSearchParams(query), cookieHeader: cookie, ip, contentType: 'application/json' }); if (r.setCookie) cookie = r.setCookie.split(';')[0]; return r; }; };
+  const u = person('95'), boss = person('96');
+  await u('POST', 'signup', { username: 'ursula', password: pw }); await boss('POST', 'signup', { username: 'boss.two', password: pw });
+  await q(`update users set is_admin=true where username='boss.two'`);
+  await u('PUT', 'ai', { on: true });
+  await u('POST', 'import', { batch: randomUUID(), rows: [1, 2, 3, 4, 5, 6].map((d) => ({ kind: 'expense', amount: 300, currency: 'EUR', date: `2026-12-1${d}`, note: 'Kiosk', merchant: 'kiosk', key: `s${d}` })) });
+  const run = async () => (await u('POST', 'analysis', { kind: 'small', today: '2026-12-27' })).status, me = async () => (await u('GET', 'bootstrap')).body;
+  const good = answer; answer = 'broken';
+  assert.equal(await run(), 502);
+  assert.equal((await me()).ai.left, 10); // a failed answer costs nothing
+  answer = good;
+  const codes = await Promise.all(Array.from({ length: 12 }, run)); // at once, so nothing can slip past
+  assert.deepEqual([codes.filter((c) => c === 200).length, codes.filter((c) => c === 402).length], [10, 2]);
+  assert.equal((await me()).ai.left, 0);
+  const { id } = (await boss('GET', 'users')).body.find((x) => x.username === 'ursula');
+  assert.equal((await u('PUT', 'users', { id, plan: 'plus' })).status, 403);
+  assert.equal((await boss('PUT', 'users', { id, plan: 'gold' })).status, 400);
+  assert.equal((await boss('PUT', 'users', { id, plan: 'plus' })).status, 200);
+  assert.equal(await run(), 200);
+  assert.deepEqual([(await me()).user.plan, (await me()).ai.left], ['plus', null]);
+  await boss('PUT', 'users', { id, plan: 'free' });
+  await q(`update users set ai_month='2020-01' where id=$1`, [id]);
+  assert.equal((await me()).ai.left, 10); // a new month starts fresh
+  assert.equal((await boss('GET', 'bootstrap')).body.user.plan, 'plus');
+});
+
+test('the AI provider is named on the privacy page only', () => {
+  const read = (f) => readFileSync(new URL(`../public/${f}`, import.meta.url), 'utf8');
+  for (const f of ['app.js', 'ru.js', 'index.html', 'advice.js', 'names.js']) assert.doesNotMatch(read(f), /deepseek/i, f);
+  assert.match(read('privacy.html'), /DeepSeek/);
+});
+
+test('every cookie and browser setting is listed on the privacy page', () => {
+  const read = (f) => readFileSync(new URL(f, import.meta.url), 'utf8'), page = read('../public/privacy.html');
+  const used = [...(read('../public/app.js') + read('../public/i18n.js')).matchAll(/localStorage\.setItem\('(\w+)'/g)].map((m) => m[1]);
+  used.push(/`(\w+)=\$\{value\}; Path/.exec(read('../lib/app.js'))[1]);
+  for (const name of new Set(used)) assert.equal(page.split(`<td>${name}</td>`).length, 3, name); // English and Russian
+  assert.ok(read('../lib/app.js').includes('SESSION_DAYS = 180;'));
+});
+
+test('subscriptions: end dates, renewals and usage', async () => {
+  const boss = client('97'), w = client('98');
+  await boss('POST', 'signup', { username: 'boss.three', password: pw }); await w('POST', 'signup', { username: 'walter', password: pw });
+  await q(`update users set is_admin=true where username='boss.three'`);
+  const row = async () => (await boss('GET', 'users')).body.find((x) => x.username === 'walter'), mine = async () => (await w('GET', 'bootstrap')).body.user;
+  const { id } = await row(), day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10), put = (b) => boss('PUT', 'users', { id, ...b });
+  assert.equal((await put({ plan: 'plus', until: day(-2) })).status, 400);
+  assert.equal((await put({ plan: 'plus', until: 'soon' })).status, 400);
+  assert.equal((await w('PUT', 'users', { id, plan: 'plus' })).status, 403);
+  assert.equal((await put({ plan: 'plus', until: day(30) })).status, 200);
+  assert.deepEqual([(await mine()).plan, (await mine()).until], ['plus', day(30)]);
+  await q(`update users set plan_since='2026-01-05' where id=$1`, [id]);
+  await put({ plan: 'plus', until: day(60) });
+  assert.equal((await row()).since, '2026-01-05'); // renewing keeps the start
+  await q(`update users set plan_until = current_date - 1 where id=$1`, [id]);
+  assert.deepEqual([(await mine()).plan, (await row()).plan], ['free', 'free']); // runs out by itself
+  await put({ plan: 'plus' });
+  assert.deepEqual([(await mine()).until, (await row()).since], [null, day(0)]);
+  await put({ plan: 'free', until: day(9) });
+  assert.deepEqual([(await row()).until, (await row()).since], [null, null]);
+});
+
+test('AI cost follows the price list', () => {
+  const use = { prompt_tokens: 1000, prompt_cache_hit_tokens: 400, completion_tokens: 200 }; // 400*0.003 + 600*0.15 + 200*0.6 = 211.2
+  assert.equal(costOf(use, new Date('2026-12-28T12:00:00Z')), 211);
+  assert.equal(costOf(use, new Date('2026-12-28T06:00:00Z')), 422); // Monday peak
+  assert.equal(costOf(use, new Date('2026-12-28T10:00:00Z')), 211);
+  assert.equal(costOf(use, new Date('2026-12-27T07:00:00Z')), 211); // Sunday
+  assert.equal(costOf(undefined), 0);
+});
+
+test('AI use is counted per account and only admins see it', async () => {
+  let text = '{"summary":"s","items":[{"category":"Uncategorised","title":"t","text":"x","amount":3}]}';
+  const h = createApp(q, { ai: async () => ({ text, tokens: 1200, input: 1000, output: 200, cost: 270 }) });
+  const person = (ip) => { let cookie = ''; return async (method, route, body) => { const r = await h({ method, route, body, query: new URLSearchParams(), cookieHeader: cookie, ip, contentType: 'application/json' }); if (r.setCookie) cookie = r.setCookie.split(';')[0]; return r; }; };
+  const a = person('99'), boss = person('100');
+  await a('POST', 'signup', { username: 'xenia', password: pw }); await boss('POST', 'signup', { username: 'boss.four', password: pw });
+  await q(`update users set is_admin=true where username='boss.four'`);
+  await a('PUT', 'ai', { on: true });
+  await a('POST', 'import', { batch: randomUUID(), rows: [1, 2, 3, 4, 5, 6].map((d) => ({ kind: 'expense', amount: 300, currency: 'EUR', date: `2026-12-1${d}`, note: 'Kiosk', merchant: 'kiosk', key: `s${d}` })) });
+  const run = () => a('POST', 'analysis', { kind: 'small', today: '2026-12-27' });
+  await run(); await run(); text = 'broken'; await run();
+  assert.equal((await a('GET', 'usage')).status, 403);
+  const { id, used } = (await boss('GET', 'users')).body.find((x) => x.username === 'xenia');
+  assert.equal(used, 2); // the failed one is free for the user, but was still paid for
+  const mine = (await boss('GET', 'usage')).body.filter((x) => x.id === id);
+  assert.deepEqual(mine.map(({ requests, input, output, cost }) => [requests, input, output, cost]), [[3, 3000, 600, 810]]);
 });
