@@ -257,7 +257,6 @@ main.admin { max-width: 1200px; padding-bottom: calc(40px + env(safe-area-inset-
 /* several accounts in one login */
 .switch { justify-self: start; display: flex; gap: 8px; align-items: center; max-width: 100%; min-height: 44px; padding: 0 14px; }
 a.tx { color: inherit; text-decoration: none; }
-.choose { max-width: 440px; align-content: center; min-height: 80vh; }
 
 /* admin CRM */
 .days.year { grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 4px; }
@@ -274,3 +273,49 @@ textarea { font: inherit; font-size: 16px; color: inherit; width: 100%; padding:
 .foundsums { display: flex; flex-wrap: wrap; gap: 6px 18px; }
 .verdict .left-over { font-size: 1.75rem; letter-spacing: -.02em; }
 .wrap { overflow-wrap: anywhere; } p.wrap { white-space: pre-line; }
+
+/* ---------- computers: side menu and columns. The markup for these comes from app.js, so phones never get it ---------- */
+@media (min-width: 1000px) {
+  nav.side { position: fixed; inset: 0 auto 0 0; width: 232px; padding: 24px 16px; background: var(--card); border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 16px; overflow-y: auto; }
+  nav.side .brand { padding: 0 8px; }
+  nav.side .switch { width: 100%; max-width: none; justify-content: space-between; }
+  nav.side svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  nav.side > .btn[data-add] { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 10px; white-space: nowrap; }
+  nav.side > div:not(.brand) { display: grid; gap: 2px; }
+  nav.side [data-tab], nav.side > a { display: flex; align-items: center; gap: 12px; min-height: 42px; padding: 0 12px; border-radius: 10px; color: var(--soft); text-align: left; text-decoration: none; }
+  nav.side [aria-current=page] { background: var(--fill); color: var(--ink); font-weight: 600; }
+  nav.side > a { margin-top: auto; }
+
+  main.app { max-width: 1240px; margin: 0 0 0 232px; padding: 28px 40px 48px; gap: 20px; }
+  .app .top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; } .app .top .seg { min-width: 180px; } .app .top .btn { min-height: 42px; } .app .top > .grow { flex: 1; }
+  .app .month { justify-content: flex-start; gap: 4px; } .app .month h1 { min-width: 9.5em; text-align: center; }
+  .app .card { padding: 20px; } .app .card.list { padding: 4px 20px; }
+  .app .card > .btn, .app .group > .btn, .app details > .btn { justify-self: start; min-height: 42px; }
+  .app .summary { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); align-items: center; gap: 32px; } .app .summary .stats b { font-size: 1.375rem; }
+  .app .split { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+  .app .split > div { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); }
+  .app .trend .cols { height: 150px; } .app .trend .cols i { width: 22px; }
+
+  /* activity: one line per payment, categories beside it */
+  .app[data-screen=activity] .split { grid-template-columns: minmax(0, 1fr) minmax(250px, 32%); } .app[data-screen=activity] .split > div { gap: 14px; }
+  .app[data-screen=activity] .split > div:last-child { position: sticky; top: 28px; max-height: calc(100dvh - 56px); overflow-y: auto; }
+  .app .day { margin-bottom: -6px; }
+  .app .day + .list .tx { min-height: 48px; }
+  .app .day + .list .tx > .num:last-child { min-width: 110px; text-align: right; }
+
+  .app[data-screen=categories] { grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; } .app[data-screen=categories] h1 { grid-column: 1 / -1; }
+  .app[data-screen=more] { display: block; columns: 2; column-gap: 20px; } .app[data-screen=more] h1 { column-span: all; margin-bottom: 20px; } .app[data-screen=more] .card { break-inside: avoid; margin-bottom: 20px; }
+  .app:is([data-screen=chat], [data-screen=importer], [data-screen=ideas]) { max-width: 840px; }
+  .app .sticky, .app .composer { bottom: 16px; }
+  #toast { bottom: 28px; }
+  .acting { margin-left: 232px; }
+  body:has(nav.side) #notice { margin-left: 232px; }
+}
+@media (min-width: 1240px) {
+  .app .day + .list .tx > .grow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 200px); gap: 16px; align-items: center; }
+}
+@media (min-width: 1000px) and (hover: hover) {
+  nav.side [data-tab]:hover, nav.side > a:hover { color: var(--ink); background: var(--fill); }
+  .app :is(.tx, .cat, .row.open, .trend button):hover { background: color-mix(in srgb, var(--fill) 60%, transparent); box-shadow: 0 0 0 6px color-mix(in srgb, var(--fill) 60%, transparent); border-radius: 4px; }
+  .app .btn:hover, nav.side .btn:hover { filter: brightness(1.08); }
+}

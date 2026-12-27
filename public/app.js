@@ -21,7 +21,6 @@ async function refresh() {
   for (const c of data.categories) c.name = shownName(c.name);
   on.account = data.user.id;
   S.data = data; S.tx = tx; S.check = check; if (all) S.all = all;
-  if (data.choose) return chooseTenant();
   render();
 }
 on.loggedOut = () => { S.data = null; if (sheet.open) sheet.close(); render(); };
@@ -35,13 +34,9 @@ async function setMonth(m) {
   if (mine === monthRequest) { S.tx = tx; render(); }
 }
 
-/* Shown after logging in when the login can use several accounts, and from the switch button. */
-const tenantButtons = () => S.data.tenants.map((t) => `<button class="tx row" data-tenant="${t.id}"><span class="grow clip">${esc(t.name)}</span>${!S.data.choose && t.id === S.data.user.id ? tr`<span class="small soft">Open now</span>` : ''}<span class="soft" aria-hidden="true">›</span></button>`).join('') + (S.data.user.admin ? tr`<a class="tx row" href="/admin"><span class="grow">🛠 Admin page</span><span class="soft" aria-hidden="true">›</span></a>` : '');
-function chooseTenant() {
-  app.innerHTML = tr`<main class="landing choose"><section class="card list"><h2>Where do you want to go?</h2><p class="soft small">You can switch later at the top of the overview or under More.</p>${tenantButtons()}</section><button class="link" id="chooseout">Log out</button></main>`;
-  $('#chooseout').onclick = logOut;
-}
-const logOut = () => attempt(async () => { await api('POST', 'logout', {}); on.account = null; S.data = null; S.auth = 'login'; render(); });
+/* The accounts this login can use, shown from the switch button and under More. */
+const tenantButtons = () => S.data.tenants.map((t) => `<button class="tx row" data-tenant="${t.id}"><span class="grow clip">${esc(t.name)}</span>${t.id === S.data.user.id ? tr`<span class="small soft">Open now</span>` : ''}<span class="soft" aria-hidden="true">›</span></button>`).join('') + (S.data.user.admin ? tr`<a class="tx row" href="/admin"><span class="grow">🛠 Admin page</span><span class="soft" aria-hidden="true">›</span></a>` : '');
+const logOut = () => attempt(async () => { await api('POST', 'logout', {}); on.account = null; S.data = null; S.auth = null; render(); scrollTo(0, 0); });
 const several = () => S.data.tenants.length > 1 && !S.data.user.acting;
 const canSwitch = () => several() || S.data.user.admin && !S.data.user.acting;
 const cats = (kind) => {
@@ -57,18 +52,26 @@ const monthKind = (m, k) => total((t) => t.month === m && t.kind === k);
 const ICON = {
   overview: '<path d="M4 20V10m5 10V4m5 16v-7m5 7V8"/>', activity: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
   categories: '<path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/>', more: '<path stroke-width="3" d="M5 12h.01M12 12h.01M19 12h.01"/>', add: '<path d="M12 5v14M5 12h14"/>',
+  chat: '<path d="M4 5h16v11H10l-5 4v-4H4z"/>', importer: '<path d="M12 4v11m-5-5 5 5 5-5M4 20h16"/>',
 };
 const svg = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>`;
 
+/** Computers get a side menu and columns; phones and narrow windows keep the bottom bar. */
+const desk = matchMedia('(min-width: 1000px)');
+desk.addEventListener('change', () => { if (S.data) render(); });
 function render() {
   if (!S.data) return renderLanding();
   const tab = (id, label) => `<button data-tab="${id}" ${S.tab === id ? 'aria-current="page"' : ''}>${svg(id)}${label}</button>`;
-  app.innerHTML = tr`${S.data.user.acting ? tr`<div class="acting" role="status"><span class="grow">You are in the account of <b>${esc(S.data.user.account)}</b> as administrator.</span><button class="btn" data-leave>Back to admin</button></div>` : ''}<main>${{ overview, activity, categories, more, importer, chat, ideas }[S.tab]()}</main>
-    <nav class="bar"><div>${tab('overview', tr`Overview`)}${tab('activity', tr`Activity`)}
+  app.innerHTML = tr`${S.data.user.acting ? tr`<div class="acting" role="status"><span class="grow">You are in the account of <b>${esc(S.data.user.account)}</b> as administrator.</span><button class="btn" data-leave>Back to admin</button></div>` : ''}<main class="app" data-screen="${S.tab}">${{ overview, activity, categories, more, importer, chat, ideas }[S.tab]()}</main>
+    ${desk.matches ? sideMenu(tab) : tr`<nav class="bar"><div>${tab('overview', tr`Overview`)}${tab('activity', tr`Activity`)}
     <button class="add" data-add aria-label="Add money in or out">${svg('add')}</button>
-    ${tab('categories', tr`Categories`)}${tab('more', tr`More`)}</div></nav>`;
+    ${tab('categories', tr`Categories`)}${tab('more', tr`More`)}</div></nav>`}`;
   wire[S.tab]?.();
 }
+const sideMenu = (tab) => tr`<nav class="side" aria-label="Menu"><div class="brand"><img src="/icon-192.png" alt="">my$$$</div>${switcher()}
+  <button class="btn" data-add>${svg('add')}<span>Add payment</span></button>
+  <div>${tab('overview', tr`Overview`)}${tab('activity', tr`Activity`)}${tab('categories', tr`Categories`)}${S.data.ai.available ? tab('chat', tr`AI chat`) : ''}${tab('importer', tr`Import Revolut`)}${tab('more', tr`More`)}</div>
+  ${S.data.user.admin && !S.data.user.acting ? tr`<a href="/admin">🛠 Admin page</a>` : ''}</nav>`;
 const monthHeader = () => tr`<div class="month"><button data-month="-1" aria-label="Previous month">‹</button>
   <h1>${esc(monthName(S.month))}</h1>
   <button data-month="1" aria-label="Next month" ${S.month >= today().slice(0, 7) ? 'disabled' : ''}>›</button></div>`;
@@ -83,16 +86,17 @@ function overview() {
   const inn = monthKind(S.month, 'income'), out = monthKind(S.month, 'expense'), saved = monthKind(S.month, 'saving');
   const left = inn - out - saved;
   if (!S.data.totals.length) {
-    return tr`${switcher()}${monthHeader()}<section class="card"><h2>Nothing here yet</h2>
+    return tr`${desk.matches ? '' : switcher()}${monthHeader()}<section class="card"><h2>Nothing here yet</h2>
       <p class="soft">Tap + to note something you spent, or bring in your Revolut history to see where the money went.</p>
       <div class="two"><button class="btn" data-add>Add spending</button><button class="btn quiet" data-tab="importer">Import Revolut</button></div></section>`;
   }
-  return `${switcher()}${monthHeader()}${currencyTabs()}
-    <section class="card"><div><p class="soft">${left < 0 ? tr`Overspent by` : tr`Left over`}</p>
+  const summary = `<section class="card summary"><div><p class="soft">${left < 0 ? tr`Overspent by` : tr`Left over`}</p>
       <p class="left-over num">${money(Math.abs(left))}</p></div>
       <div class="stats">${[['income', tr`In`, inn], ['expense', tr`Out`, out], ['saving', tr`Put aside`, saved]].map(([k, l, n]) =>
-        `<div><span class="soft small"><i class="dot k-${k}"></i>${l}</span><b class="num clip">${money(n)}</b></div>`).join('')}</div></section>
-    ${watchCard()}${forecast()}${billsCard()}${checkup()}${tips()}${whereItWent(out)}${goals()}${trend()}`;
+        `<div><span class="soft small"><i class="dot k-${k}"></i>${l}</span><b class="num clip">${money(n)}</b></div>`).join('')}</div></section>`;
+  if (!desk.matches) return `${switcher()}${monthHeader()}${currencyTabs()}${summary}${watchCard()}${forecast()}${billsCard()}${checkup()}${tips()}${whereItWent(out)}${goals()}${trend()}`;
+  return `<div class="top">${monthHeader()}${currencyTabs()}</div>${summary}
+    <div class="split"><div>${whereItWent(out)}${trend()}${checkup()}${tips()}</div><div>${forecast()}${watchCard()}${billsCard()}${goals()}</div></div>`;
 }
 function whereItWent(out) {
   const home = S.cur === S.data.user.currency;
@@ -579,12 +583,12 @@ function activity() {
   const f = S.filter;
   const list = S.tx.filter((t) => t.currency === S.cur && (!f || !t.own && (t.category_id ?? 'none') === f && (f !== 'none' || t.kind === 'expense')));
   const loose = S.tx.filter((t) => t.kind === 'expense' && !t.category_id && !t.own && t.currency === S.cur).length;
-  return tr`${monthHeader()}<button class="btn quiet" data-find>🔍 Find payments</button>${currencyTabs()}
-    ${f ? tr`<div class="card row" style="display:flex"><span class="grow clip">${esc(f === 'none' ? '❔ Uncategorised' : `${catOf(f)?.emoji} ${catOf(f)?.name}`)} · <b class="num">${money(list.reduce((n, t) => n + t.amount, 0))}</b></span><button class="link" data-clear>Show all</button></div>`
-      : loose ? tr`<button class="btn quiet" data-filter="none">Show ${loose} uncategorised</button>` : ''}
-    ${S.data.ai.available && loose ? tr`<button class="btn quiet" data-ai="sort">🪄 Sort with AI</button>` : ''}
-    ${byDay(list) || tr`<section class="card"><p class="soft">Nothing recorded this month.</p></section>`}
-    <button class="btn quiet" data-tab="importer">Import Revolut statement</button>`;
+  const find = tr`<button class="btn quiet" data-find>🔍 Find payments</button>`, bring = tr`<button class="btn quiet" data-tab="importer">Import Revolut statement</button>`;
+  const only = f ? tr`<div class="card row" style="display:flex"><span class="grow clip">${esc(f === 'none' ? '❔ Uncategorised' : `${catOf(f)?.emoji} ${catOf(f)?.name}`)} · <b class="num">${money(list.reduce((n, t) => n + t.amount, 0))}</b></span><button class="link" data-clear>Show all</button></div>` : '';
+  const sort = `${!f && loose ? tr`<button class="btn quiet" data-filter="none">Show ${loose} uncategorised</button>` : ''}${S.data.ai.available && loose ? tr`<button class="btn quiet" data-ai="sort">🪄 Sort with AI</button>` : ''}`;
+  const days = byDay(list) || tr`<section class="card"><p class="soft">Nothing recorded this month.</p></section>`;
+  if (!desk.matches) return `${monthHeader()}${find}${currencyTabs()}${only}${sort}${days}${bring}`;
+  return `<div class="top">${monthHeader()}${currencyTabs()}<span class="grow"></span>${sort}${find}</div><div class="split"><div>${only}${days}</div><div>${whereItWent(monthKind(S.month, 'expense'))}</div></div>`;
 }
 function txRow(t) {
   const c = catOf(t.category_id), name = c?.name ?? (t.kind === 'income' ? tr`Income` : t.kind === 'saving' ? tr`Savings` : tr`Uncategorised`);
@@ -860,7 +864,7 @@ function passwordSheet(del) {
 
 /* ---------- landing ---------- */
 const HASH = { '#login': 'login', '#signup': 'signup', '#home': null };
-/** New visitors see the home page. People who logged in here before go straight to the form. */
+/** Logged out, the address of the app is the home page; the forms have addresses of their own. */
 function renderLanding() {
   if (!S.auth) { app.innerHTML = homePage(); return; }
   const up = S.auth === 'signup';
@@ -872,11 +876,10 @@ function renderLanding() {
       <p class="error" role="alert"></p><button class="btn" type="submit">${up ? tr`Create account` : tr`Log in`}</button>
       ${up ? tr`<p class="small soft">Keep your password safe. There is no email reset yet.</p><p class="small soft">You start with Free. Plus is optional.</p>` : ''}</form></section>
     <p>${up ? tr`Already have an account? <a href="#login">Log in</a>` : tr`New here? <a href="#signup">Create account</a>`}</p>
-    <p class="small"><a href="#home">What Moneytrail does</a> · <a href="/privacy.html">Privacy</a></p></main>`;
+    <p class="small"><a href="#home">What my$$$ does</a> · <a href="/privacy.html">Privacy</a></p></main>`;
   onSubmit($('form', app), async (f) => {
     on.account = null;
     await api('POST', S.auth, f);
-    localStorage.setItem('known', '1');
     if (location.hash in HASH) history.replaceState(null, '', '/');
     Object.assign(S, { tab: 'overview', month: today().slice(0, 7), filter: null, find: null, all: null, review: null, chat: [], analyses: {}, ideas: null });
     await refresh();
@@ -979,7 +982,7 @@ const wire = {
     $('#logout').onclick = logOut;
     $('#export').onclick = () => attempt(async () => {
       const all = await api('GET', 'transactions', null, '?month=all');
-      saveCsv('moneytrail', [[tr`Date`, tr`Type`, tr`Category`, tr`Amount`, tr`Currency`, tr`Note`], ...all.map((t) => [t.date, t.own ? tr`Between own accounts` : KIND[t.kind], catOf(t.category_id)?.name, (t.amount / 100).toFixed(2), t.currency, t.note])]);
+      saveCsv('mysss', [[tr`Date`, tr`Type`, tr`Category`, tr`Amount`, tr`Currency`, tr`Note`], ...all.map((t) => [t.date, t.own ? tr`Between own accounts` : KIND[t.kind], catOf(t.category_id)?.name, (t.amount / 100).toFixed(2), t.currency, t.note])]);
     });
   },
 };
@@ -992,7 +995,8 @@ if (!localStorage.getItem('notice')) {
   box.hidden = false;
   $('button', box).onclick = () => { localStorage.setItem('notice', '1'); box.remove(); };
 }
-S.auth = location.hash in HASH ? HASH[location.hash] : localStorage.getItem('known') ? 'login' : null;
+localStorage.removeItem('known'); // set by earlier versions
+S.auth = HASH[location.hash] ?? null;
 addEventListener('hashchange', () => {
   if (S.data || !(location.hash in HASH) && location.hash) return;
   S.auth = HASH[location.hash] ?? null; renderLanding(); scrollTo(0, 0);

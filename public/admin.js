@@ -17,7 +17,7 @@ async function load() {
 /* ---------- frame ---------- */
 const VIEWS = { tenants, crm, ai: aiUse, payments, requests };
 const view = () => (Object.hasOwn(VIEWS, location.hash.slice(1)) ? location.hash.slice(1) : 'tenants');
-const brand = (rest) => tr`<header class="admin-top"><div class="brand"><img src="/icon-192.png" alt="">Moneytrail <span class="soft">Admin</span></div>${rest}</header>`;
+const brand = (rest) => tr`<header class="admin-top"><div class="brand"><img src="/icon-192.png" alt="">my$$$ <span class="soft">Admin</span></div>${rest}</header>`;
 function render() {
   if (!S.accounts) return;
   const now = view(), link = (id, label) => `<a href="#${id}" ${now === id ? 'aria-current="page"' : ''}>${label}</a>`;
@@ -186,8 +186,8 @@ function assignSheet({ person = '', tenant = '' }) {
     const [p, to] = chosen(), already = p && to && p.accounts.includes(to);
     $('[type=submit]', form).disabled = !!already;
     $('#assignhint', form).textContent = !p || !to ? '' : already ? tr`${p.username} already has access to ${to.name}.`
-      : p.me ? tr`You will be a member of ${to.name} and can choose it after logging in. The people there see you in their list.`
-      : `${to.own ? tr`${p.username} will see and edit your own money.` : tr`${p.username} will see and edit all the money in ${to.name}.`} ${tr`They keep access to ${names(p)} and choose between them after logging in.`}`;
+      : p.me ? tr`You will be a member of ${to.name} and can switch to it in the app. The people there see you in their list.`
+      : `${to.own ? tr`${p.username} will see and edit your own money.` : tr`${p.username} will see and edit all the money in ${to.name}.`} ${tr`They keep access to ${names(p)} and can switch between them in the app.`}`;
   };
   form.onchange = hint; hint();
   onSubmit(form, async () => { const [p, to] = chosen(); await api('POST', 'assign', { id: p.id, account: to.id }); const message = tr`${p.username} now has access to ${to.name}`; if (to.own) { sheet.close(); await load(); toast(message); } else await backTo(to.id, message); });
@@ -380,7 +380,7 @@ const wire = {
   },
   crm() {
     $('#find').oninput = (e) => { S.find = e.target.value; $('.tenant-list tbody').innerHTML = crmRows(); };
-    if ($('#paycsv')) $('#paycsv').onclick = () => saveCsv('moneytrail-payments', [[tr`Date`, tr`Tenant`, tr`Amount`, tr`Currency`, tr`Paid until`, tr`Status`], ...S.crm.payments.map((p) => [p.date, payer(p), (p.amount / 100).toFixed(2), p.currency, p.until, payState(p)])]);
+    if ($('#paycsv')) $('#paycsv').onclick = () => saveCsv('mysss-payments', [[tr`Date`, tr`Tenant`, tr`Amount`, tr`Currency`, tr`Paid until`, tr`Status`], ...S.crm.payments.map((p) => [p.date, payer(p), (p.amount / 100).toFixed(2), p.currency, p.until, payState(p)])]);
   },
   requests() {
     if ($('#copyideas')) $('#copyideas').onclick = () => attempt(async () => {
@@ -413,7 +413,7 @@ app.addEventListener('click', (e) => {
 addEventListener('hashchange', () => { if (sheet.open) sheet.close(); S.find = ''; render(); scrollTo(0, 0); });
 
 document.documentElement.lang = LANG;
-document.title = tr`Moneytrail Admin`;
+document.title = tr`my$$$ Admin`;
 async function start() {
   try { await load(); }
   catch (e) { if (e.status !== 401) refused(e.status === 403 ? 'This page is for admins only.' : e.message, e.status !== 403); }

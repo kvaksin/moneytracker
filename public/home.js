@@ -3,7 +3,7 @@ import { tr } from './i18n.js';
 import { langButtons, sum } from './ui.js';
 
 const eur = (n) => sum(n * 100, 'EUR').replace(/[.,]00(?!\d)/, '');
-export const brandBar = (action) => tr`<header class="brand"><a href="#home"><img src="/icon-192.png" alt="">Moneytrail</a><div class="seg langs" role="group" aria-label="Language">${langButtons()}</div>${action}</header>`;
+export const brandBar = (action) => tr`<header class="brand"><a href="#home"><img src="/icon-192.png" alt="">my$$$</a><div class="seg langs" role="group" aria-label="Language">${langButtons()}</div>${action}</header>`;
 
 const picture = () => {
   const row = (name, n, of, color) => `<div class="ex-row"><span class="row"><span class="grow">${name}</span><b class="num">${eur(n)}</b></span><span class="track"><i style="width:${n / of * 100}%;background:var(--${color})"></i></span></div>`;
@@ -23,10 +23,10 @@ export function homePage() {
   const start = tr`<a class="btn" href="#signup">Create free account</a>`;
   return tr`<main class="landing home">${brandBar(tr`<a class="btn quiet" href="#login">Log in</a>`)}
     <section class="hero"><div class="pitch"><h1>Know what you can spend before payday</h1>
-      <p class="lead soft">Moneytrail sorts your Revolut statement, finds your regular bills and shows what is really free to spend until your next salary.</p>
+      <p class="lead soft">my$$$ sorts your Revolut statement, finds your regular bills and shows what is really free to spend until your next salary.</p>
       <div class="go">${start}<p class="small soft">No card needed. No access to your bank login.</p></div></div>${picture()}</section>
     <section class="why"><h2>Your balance doesn’t tell the whole story</h2>
-      <p>Part of the money in your account is already promised to rent, bills and the next two weeks of food. When you can’t see that part, small purchases feel fine until the last days of the month. Moneytrail does that sum for you.</p></section>
+      <p>Part of the money in your account is already promised to rent, bills and the next two weeks of food. When you can’t see that part, small purchases feel fine until the last days of the month. my$$$ does that sum for you.</p></section>
     <section><h2>How it works</h2><ol class="steps">
       <li><h3>Bring in your payments</h3><p class="soft">Upload a Revolut statement, or add a payment by hand in a few seconds. Repeated payments are left out.</p></li>
       <li><h3>Check the sorting once</h3><p class="soft">Shops go into categories you choose. The app remembers your choice for the next import.</p></li>
@@ -42,5 +42,5 @@ export function homePage() {
     <section class="why"><h2>Your money data stays yours</h2>
       <p>No ads and no tracking. Your data is stored in Germany, and you can download or delete it at any time. AI is off until you switch it on, and your list of payments is never sent to it.</p><p><a href="/privacy.html">Read the privacy page</a></p></section>
     <section class="end"><h2>Find out what is free to spend</h2>${start}</section>
-    <footer class="small soft">Moneytrail is independent and not connected with Revolut. Forecasts are estimates, not financial advice.<br><span class="seg langs" role="group" aria-label="Language">${langButtons()}</span></footer></main>`;
+    <footer class="small soft">my$$$ is independent and not connected with Revolut. Forecasts are estimates, not financial advice.<br><span class="seg langs" role="group" aria-label="Language">${langButtons()}</span></footer></main>`;
 }

@@ -524,8 +524,8 @@ test('password strength', () => {
 
 test('every phrase has a Russian translation', () => {
   const read = (f) => readFileSync(new URL(f, import.meta.url), 'utf8'), missing = new Set(), pages = ['app', 'ui', 'admin', 'home'].map((f) => read(`../public/${f}.js`));
-  const need = (k) => { if (!RU[k] && !['Moneytrail', 'Revolut'].includes(k)) missing.add(k); };
-  const plainText = /^(\/api|\?|&#|moneytrail-|[mc]\{0\}$|(expense|saving):|aria-sort=|\[data-|.*T12:00$)/;
+  const need = (k) => { if (!RU[k] && !['my$$$', 'Revolut'].includes(k)) missing.add(k); };
+  const plainText = /^(\/api|\?|&#|mysss-|[mc]\{0\}$|(expense|saving):|aria-sort=|\[data-|.*T12:00$)/;
   for (const t of pages.flatMap(templates)) eachPhrase(withHoles(t.parts), (k) => { if (t.tag) need(k); else if (!plainText.test(k)) missing.add(`untagged: ${k}`); });
   const server = read('../lib/app.js');
   for (const [, m] of read('../lib/analyses.js').matchAll(/error: '([^']+)'/g)) need(m);
@@ -1151,7 +1151,7 @@ test('CRM keeps payments and notes per tenant, for admins only', async () => {
   assert.equal((await get()).payments.find((p) => p.id === 'crm3').account, null);
 });
 
-test('one login can use several tenants and chooses between them', async () => {
+test('one login can use several tenants and switches between them', async () => {
   const boss = client('160'), [ann, bob, cat] = ['161', '162', '163'].map(client), other = client('164');
   await boss('POST', 'signup', { username: 'boss.move', password: pw }); await other('POST', 'signup', { username: 'boss.other', password: pw });
   for (const [c, n] of [[ann, 'mv.ann'], [bob, 'mv.bob'], [cat, 'mv.cat']]) await c('POST', 'signup', { username: n, password: pw });
@@ -1161,18 +1161,18 @@ test('one login can use several tenants and chooses between them', async () => {
   const assign = async (id, account, by = boss) => (await by('POST', 'assign', { id, account })).status, boot = async (x) => (await x('GET', 'bootstrap')).body;
   const notes = async (x) => (await x('GET', 'transactions', null, 'month=all')).body.map((t) => t.note), row = async (id) => (await boss('GET', 'accounts')).body.find((x) => x.id === id);
   await ann('POST', 'transactions', tx({ note: 'of ann' })); await bob('POST', 'transactions', tx({ note: 'of bob' }));
-  assert.deepEqual([(await boot(bob)).choose, (await boot(bob)).tenants.length], [false, 1]);
+  assert.deepEqual((await boot(bob)).tenants.length, 1);
   assert.equal(await assign(b.id, a.account, ann), 403);
   assert.equal((await bob('POST', 'tenant', { id: a.account })).status, 404);
   for (const [id, to, status] of [[b.id, b.account, 400], [b.id, them.account, 403], [them.id, a.account, 403], [randomUUID(), a.account, 404], [b.id, randomUUID(), 404]]) assert.equal(await assign(id, to), status);
   assert.equal(await assign(b.id, a.account), 200);
-  // Still logged in and in the account used last, but asked to choose.
-  assert.deepEqual([(await boot(bob)).choose, (await boot(bob)).tenants.map((t) => t.name), await notes(bob)], [true, ['mv.ann', 'mv.bob'], ['of bob']]);
+  // Still logged in and in the account used last.
+  assert.deepEqual([(await boot(bob)).tenants.map((t) => t.name), await notes(bob)], [['mv.ann', 'mv.bob'], ['of bob']]);
   assert.equal((await bob('POST', 'tenant', { id: a.account })).status, 200);
-  assert.deepEqual([(await boot(bob)).choose, (await boot(bob)).user.owner, await notes(bob)], [false, false, ['of ann']]);
+  assert.deepEqual([(await boot(bob)).user.owner, await notes(bob)], [false, ['of ann']]);
   assert.equal((await bob('POST', 'people', { username: 'mv.x', password: pw })).status, 403);
-  await bob('POST', 'login', { username: 'mv.bob', password: pw }); // a new login asks again
-  assert.equal((await boot(bob)).choose, true);
+  await bob('POST', 'login', { username: 'mv.bob', password: pw }); // a new login opens the account used last
+  assert.deepEqual([(await boot(bob)).user.id, await notes(bob)], [a.account, ['of ann']]);
   await bob('POST', 'tenant', { id: b.account });
   assert.deepEqual([(await boot(bob)).user.owner, await notes(bob), await notes(ann)], [true, ['of bob'], ['of ann']]);
   assert.deepEqual((await row(a.account)).people.map((p) => [p.username, p.owner]), [['mv.ann', true], ['mv.bob', false]]);
@@ -1257,16 +1257,14 @@ test('an admin opens a tenant’s account, visibly and for an hour', async () =>
   assert.deepEqual(await notes(boss), ['mine']);
 });
 
-test('an admin chooses between the admin page, their own account and tenants they belong to', async () => {
+test('an admin switches between the admin page, their own account and tenants they belong to', async () => {
   const boss = client('180'), t = client('181'), two = client('182');
   await boss('POST', 'signup', { username: 'boss.pick', password: pw }); await two('POST', 'signup', { username: 'boss.pick2', password: pw }); await t('POST', 'signup', { username: 'pick.tenant', password: pw });
   await q(`update users set is_admin=true where username in ('boss.pick','boss.pick2')`);
   const who = async (n) => (await q(`select id, account_id as account from users where username=$1`, [n]))[0], me = await who('boss.pick'), tenant = (await who('pick.tenant')).account;
   const boot = async (c) => (await c('GET', 'bootstrap')).body;
   await t('POST', 'transactions', tx({ note: 'theirs' }));
-  assert.equal((await boot(boss)).choose, true); // even with one account, because of the admin page
-  await boss('POST', 'tenant', { id: me.account });
-  assert.deepEqual([(await boot(boss)).choose, (await boot(boss)).user.plan], [false, 'plus']);
+  assert.deepEqual([(await boot(boss)).user.id, (await boot(boss)).user.plan], [me.account, 'plus']); // straight to their own data
   assert.equal((await boss('POST', 'assign', { id: me.id, account: tenant })).status, 200);
   assert.equal((await boss('POST', 'tenant', { id: tenant })).status, 200);
   const b = await boot(boss);
