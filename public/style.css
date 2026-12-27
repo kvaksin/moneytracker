@@ -225,3 +225,17 @@ main.admin { max-width: 1200px; padding-bottom: calc(40px + env(safe-area-inset-
 .halves { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); align-items: start; } .advice form { padding: 0; } .advice .halves, .advice .halves > div { display: grid; gap: 24px; grid-template-columns: minmax(0, 1fr); } #aiform h3 { font-size: 1rem; }
 @media (min-width: 860px) { .halves, .advice .halves { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 32px; } .admin-tools { grid-template-columns: minmax(240px, 1fr) auto; } .wide-sheet { max-width: 960px; } }
 @media (max-width: 859px) { .tenant-list :is(th, td):is(:nth-child(3), :nth-child(4), :nth-child(5), :nth-child(7)) { display: none; } .tenant-list :is(th, td):nth-child(6) { padding-right: 0; } .tenant-list table { table-layout: fixed; } .tenant-list th:nth-child(6) { width: 27%; } .tenant-list thead th { white-space: normal; } .tenant-list tbody th > span { max-width: 100%; } }
+
+/* admin CRM */
+.days.year { grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 4px; }
+textarea { font: inherit; font-size: 16px; color: inherit; width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); resize: vertical; }
+.tenant-list thead th.small { padding-block: 12px; font-size: .8125rem; } .notes { gap: 12px; } .notes li { border-top: 1px solid var(--line); } .notes p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.advice .stats b .small { display: block; font-weight: 400; } .usage table.pays td:last-child, .usage table.pays th:last-child { text-align: right; }
+
+.usage table.named :is(th, td):nth-child(2) { text-align: left; } table.pays td:first-child { white-space: nowrap; }
+.admin-tiles b, .advice .stats b, .advice .stats b .num, .tenant-list td.num:nth-child(6) { white-space: normal; } .admin-tiles b .num, .tenant-list td:nth-child(6) .num { white-space: nowrap; }
+.tenant-list td:nth-child(6) .num { display: inline-block; }
+
+/* finding payments */
+#found { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+.foundsums { display: flex; flex-wrap: wrap; gap: 6px 18px; }

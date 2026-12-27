@@ -169,6 +169,10 @@ export const RU = {
   'Type': 'Тип', 'Amount': 'Сумма', 'Date': 'Дата', 'Note (optional)': 'Заметка (необязательно)', 'Save': 'Сохранить', 'Change every payment with this name': 'Изменить все платежи с этим названием', 'My own money, don’t count it': 'Мои деньги, не считать', 'Delete': 'Удалить', '+ New': '+ Новая',
   'Emoji': 'Эмодзи', 'Name': 'Название', 'Where does it go?': 'Куда уходят деньги?', 'Taking money out of savings': 'Беру из накоплений', 'This is a refund': 'Это возврат', '{0} payments changed': 'Изменено платежей: {0}', 'Saved, and sorted {0} more like it': 'Сохранено, похожих разобрано: {0}',
   '{0} payments no longer counted': 'Больше не учитывается платежей: {0}', 'No longer counted': 'Больше не учитывается', 'Deleted': 'Удалено',
+  // finding payments
+  'Find payments': 'Найти платежи', '🔍 Find payments': '🔍 Найти платежи', 'Shop, note, category or amount': 'Магазин, категория или сумма',
+  'All': 'Все', 'From': 'С', 'To': 'По', 'Clear': 'Сбросить', 'Show more': 'Показать ещё',
+  'No payments match. Try fewer words or other dates.': 'Ничего не найдено. Введите меньше слов или выберите другие даты.',
   // passwords
   'Current password': 'Текущий пароль',
   'Delete everything': 'Удалить всё', 'Account deleted': 'Аккаунт удалён', 'Password changed. Other devices were logged out.': 'Пароль изменён. На других устройствах выполнен выход.',
@@ -190,6 +194,18 @@ export const RU = {
   'Search by tenant or username': 'Поиск по клиенту или имени пользователя', 'Show': 'Показать', 'AI requests and cost are for this month.': 'Запросы и расходы на ИИ указаны за этот месяц.', 'AI cost this month': 'ИИ за этот месяц',
   '{0} · joined {1}': '{0} · с нами с {1}', 'This is an admin’s account. Manage its people in the app, under More. It has no AI limits of its own, but the limit for all tenants still applies.': 'Это аккаунт администратора. Его людьми управляйте в приложении, в разделе «Ещё». Своих лимитов ИИ у него нет, но общий лимит для всех клиентов действует.', 'AI limits': 'Лимиты ИИ', 'You see how much AI they use, never what they ask.': 'Вы видите, сколько клиенты используют ИИ, но не их вопросы.',
   'Moneytrail Admin': 'Moneytrail — администратор', 'This page is for admins only.': 'Эта страница только для администраторов.',
+  // CRM
+  'New tenant': 'Новый', 'Active': 'Активный', 'At risk': 'Под угрозой', 'Lost': 'Потерян', 'Payment is late': 'Оплата опаздывает', 'Refunded': 'Возвращён', 'Taken back': 'Отменён',
+  'Received': 'Получено', 'Unknown or deleted tenant': 'Неизвестный или удалённый клиент', 'To follow up': 'Пора связаться', 'Follow up': 'Связаться',
+  'This month {0}, last month {1}.': 'В этом месяце {0}, в прошлом {1}.', 'CRM': 'CRM',
+  'What each tenant pays you and costs you, with your own notes. Tenants’ own payments stay private.': 'Сколько каждый клиент платит и сколько стоит вам, с вашими заметками. Личные платежи клиентов остаются закрытыми.',
+  'Received this month': 'Получено в этом месяце', 'Expected per month': 'Ожидается в месяц', 'Received in total': 'Получено всего', 'AI cost in total': 'Расходы на ИИ всего',
+  'Search by tenant or contact': 'Поиск по клиенту или контакту', 'Status': 'Статус', 'Next payment': 'Следующий платёж', 'Income, last 12 months': 'Доход за 12 месяцев',
+  'Latest payments': 'Последние платежи', 'Download all payments as CSV': 'Скачать все платежи в CSV', 'Paid until': 'Оплачено до',
+  'Money received is before Stripe’s fees and tax. Payments you took back are left out. AI cost is an estimate in US dollars.': 'Полученные суммы указаны до комиссий Stripe и налогов. Отменённые платежи не учтены. Расходы на ИИ — оценка в долларах США.',
+  'Customer': 'Клиент', 'Contact (optional)': 'Контакт (необязательно)', 'Name, email or phone': 'Имя, почта или телефон', 'Follow up on (optional)': 'Связаться (необязательно)',
+  'Plan, people and AI limits': 'Тариф, люди и лимиты ИИ', 'Notes': 'Заметки', 'New note': 'Новая заметка', 'Add note': 'Добавить заметку', 'Note added': 'Заметка добавлена',
+  'No notes yet. Only admins see them.': 'Заметок пока нет. Их видят только администраторы.', 'Delete this note?': 'Удалить эту заметку?', 'Note is missing or too long': 'Заметка пустая или слишком длинная',
   // messages from the server
   'No connection. Check your internet and try again.': 'Нет соединения. Проверьте интернет и попробуйте ещё раз.', 'Something went wrong. Please try again.': 'Что-то пошло не так. Попробуйте ещё раз.',
   'Please log in': 'Войдите в аккаунт', 'Wrong username or password': 'Неверное имя или пароль', 'Admin accounts can’t be changed here': 'Аккаунты администраторов здесь изменить нельзя', 'Admins only': 'Только для администраторов', 'Current password is wrong': 'Текущий пароль неверен',

@@ -13,6 +13,8 @@ import { scrub, chatPrompt, readChat, scanPrompt, readScan } from '../lib/assist
 import { readFileSync, readdirSync } from 'node:fs';
 import { strength } from '../public/password.js';
 import { RU } from '../public/ru.js';
+import { findPayments, foundTotals } from '../public/find.js';
+import { lastMonths, monthlyIncome, perMonth, received } from '../public/crm.js';
 import { eachPhrase, withHoles, storedName } from '../public/i18n.js';
 import { templates } from './templates.js';
 import { forecast } from '../lib/forecast.js';
@@ -998,7 +1000,7 @@ test('the admin page is separate: its own address, its own code, nothing for oth
   assert.match(read('public/admin.html'), /src="\/admin\.js"/);
   // Every address the page calls is either the login or closed to people who are not admins.
   const calls = new Set([...admin.matchAll(/api\('(\w+)', '([\w-]+)'/g)].map((m) => `${m[1]} ${m[2]}`));
-  for (const r of ['accounts', 'usage', 'ai-daily', 'pay-pages']) { assert.ok(admin.includes(`'${r}'`)); calls.add(`GET ${r}`); }
+  for (const r of ['accounts', 'usage', 'ai-daily', 'pay-pages', 'crm']) { assert.ok(admin.includes(`'${r}'`)); calls.add(`GET ${r}`); }
   for (const c of ['POST login', 'POST logout']) assert.ok(calls.delete(c), c);
   const h = createApp(q, {});
   let cookie = '';
@@ -1008,7 +1010,7 @@ test('the admin page is separate: its own address, its own code, nothing for oth
   assert.ok(calls.size > 9);
   for (const c of calls) assert.equal((await u(...c.split(' '))).status, 403, c);
   // The app itself no longer carries the admin screens.
-  for (const r of ['accounts', 'usage', 'ai-daily', 'pay-pages', 'ai-limits', 'revert']) assert.doesNotMatch(app, new RegExp(`'${r}'`), r);
+  for (const r of ['accounts', 'usage', 'ai-daily', 'pay-pages', 'ai-limits', 'revert', 'crm']) assert.doesNotMatch(app, new RegExp(`'${r}'`), r);
   // Names that are used but neither imported nor defined would only fail when a button is pressed.
   const shared = [...read('public/ui.js').matchAll(/^export (?:async )?(?:const|function) ([\w$]+)/gm)].map((m) => m[1]);
   assert.ok(shared.length > 20);
@@ -1088,4 +1090,61 @@ test('duplicates are not accepted, real repeats are', async () => {
   const file = (rows) => readStatement([['Type', 'Product', 'Started Date', 'Completed Date', 'Description', 'Amount', 'Fee', 'Currency', 'State', 'Balance'], ...rows.map((b) => ['CARD_PAYMENT', 'Current', '2026-12-10 10:00:00', '2026-12-11 10:00:00', 'Bus', '-1.50', '0.00', 'EUR', 'COMPLETED', b])]);
   assert.deepEqual([file(['10.00', '10.00', '8.50']).items.length, file(['10.00', '10.00', '8.50']).skipped.repeated], [2, 1]);
   assert.equal(file(['', '']).items.length, 2); // no balance to tell them apart, so nothing is dropped
+});
+
+test('finding payments by words, amount, type and dates', () => {
+  const t = (note, amount, date, more = {}) => ({ note, amount, date, kind: 'expense', currency: 'EUR', own: false, ...more });
+  const list = [t('Café Lumière', 1250, '2026-03-31'), t('Ёлка', 4000, '2026-12-20'), t('Pay', 250000, '2026-03-01', { kind: 'income' }),
+    t('Refund', -500, '2026-04-01', { cat: 'Shopping' }), t('To joint', 1250, '2026-03-15', { own: true, cat: 'Shopping' }), t('Kiosk', 300, '2025-03-10', { currency: 'USD' })];
+  const find = (f) => findPayments(list, f, (x) => x.cat).map((x) => x.note);
+  assert.equal(find({}).length, 6);
+  assert.deepEqual(find({ text: '  LUMIERE cafe ' }), ['Café Lumière']);
+  assert.deepEqual(find({ text: 'елка' }), ['Ёлка']);
+  assert.deepEqual(find({ text: 'cafe kiosk' }), []);
+  assert.deepEqual(find({ text: 'shopping' }), ['Refund']); // own money shows no category, so it isn't found by one
+  assert.deepEqual(find({ text: '12,50' }), ['Café Lumière', 'To joint']);
+  assert.deepEqual(find({ text: '2,500.00' }), ['Pay']);
+  assert.deepEqual(find({ text: 'refund 5' }), ['Refund']);
+  assert.deepEqual(find({ text: '.*' }), []);
+  assert.deepEqual(find({ kind: 'expense', from: '2026-03-01', to: '2026-03-31' }), ['Café Lumière']); // both days count, own money does not
+  assert.deepEqual(find({ from: '2026-04-01', to: '2026-03-31' }), ['Café Lumière', 'Refund']); // swapped dates
+  assert.deepEqual(find({ to: '2025-12-31' }), ['Kiosk']);
+  assert.deepEqual(foundTotals(list), { EUR: { expense: 4750, income: 250000 }, USD: { expense: 300 } });
+});
+
+test('CRM sums', () => {
+  const p = (amount, date, until, more) => ({ amount, currency: 'EUR', date, until, reverted: false, ...more });
+  const list = [p(399, '2026-12-05', '2027-01-05'), p(2900, '2026-11-30', '2027-11-30'), p(399, '2026-12-01', '2027-01-01', { reverted: true }), p(500, '2026-12-02', '2027-01-02', { currency: 'USD' })];
+  assert.deepEqual(received(list), { EUR: 3299, USD: 500 });
+  assert.deepEqual(received(list, '2026-12'), { EUR: 399, USD: 500 });
+  assert.deepEqual([perMonth(list[0]), Math.round(perMonth(list[1])), perMonth(p(399, '2026-02-01', '2026-03-01'))], [399, 242, 399]);
+  assert.deepEqual(monthlyIncome([{ paid: 'x', last: list[0] }, { paid: null, last: list[1] }, { paid: 'x', last: list[3] }, { paid: 'x', admin: true, last: list[0] }]), { EUR: 399, USD: 500 });
+  assert.deepEqual([lastMonths('2026-02', 12)[0], lastMonths('2026-02', 12).at(-1), lastMonths('2026-02', 12).length], ['2025-03', '2026-02', 12]);
+});
+
+test('CRM keeps payments and notes per tenant, for admins only', async () => {
+  const boss = client('150'), a = client('151'), b = client('152');
+  await boss('POST', 'signup', { username: 'boss.crm', password: pw }); await a('POST', 'signup', { username: 'crm.ann', password: pw }); await b('POST', 'signup', { username: 'crm.bob', password: pw });
+  await q(`update users set is_admin=true where username='boss.crm'`);
+  const id = async (n) => (await q(`select account_id as id from users where username=$1`, [n]))[0].id, ann = await id('crm.ann'), bob = await id('crm.bob'), home = await id('boss.crm');
+  await q(`insert into stripe_subs (id, user_id) values ('sub_crm', $1), ('sub_crm_b', $2)`, [ann, bob]);
+  await q(`insert into payments (id, sub_id, amount, currency, paid_at, paid_until, reverted_at, refund_id) values
+    ('crm1','sub_crm',399,'EUR','2026-11-05','2026-12-05',null,null), ('crm2','sub_crm',399,'EUR','2026-12-05','2027-01-05',now(),'re_x'), ('crm3','sub_crm_b',2900,'EUR','2026-12-06','2027-12-06',null,null)`);
+  const get = async () => { const { body } = await boss('GET', 'crm'); return { ...body, payments: body.payments.filter((p) => p.id.startsWith('crm')) }; };
+  assert.deepEqual((await get()).payments.map((p) => [p.id, p.account, p.amount, p.reverted, p.refunded]), [['crm3', bob, 2900, false, false], ['crm2', ann, 399, true, true], ['crm1', ann, 399, false, false]]);
+  assert.equal((await boss('PUT', 'crm', { id: ann, stage: 'risk', contact: '  Ann, phone  ', follow: '2026-12-30' })).status, 200);
+  assert.equal((await boss('PUT', 'crm', { id: ann, stage: 'active', contact: 'Ann', follow: null })).status, 200);
+  assert.deepEqual((await get()).people.filter((x) => x.id === ann), [{ id: ann, stage: 'active', contact: 'Ann', follow: null }]);
+  for (const bad of [{ stage: 'vip' }, { stage: 'new', follow: 'soon' }]) assert.equal((await boss('PUT', 'crm', { id: ann, ...bad })).status, 400);
+  assert.equal((await boss('PUT', 'crm', { id: home, stage: 'new' })).status, 403);
+  assert.equal((await boss('POST', 'crm', { id: ann, text: ' ' })).status, 400);
+  await boss('POST', 'crm', { id: ann, text: 'Called' }); await boss('POST', 'crm', { id: bob, text: 'Wrote' });
+  const notes = async (x) => (await get()).notes.filter((n) => n.account === x);
+  assert.equal((await boss('DELETE', 'crm', { note: (await notes(ann))[0].id })).status, 200);
+  assert.deepEqual([(await notes(ann)).length, (await notes(bob)).length], [0, 1]);
+  for (const x of [['GET'], ['PUT'], ['POST'], ['DELETE']]) assert.equal((await a(x[0], 'crm', { id: bob, stage: 'new', text: 'x' })).status, 403);
+  // Deleting a tenant removes the notes; what they paid stays in the sums without a name.
+  assert.equal((await boss('DELETE', 'accounts', { id: bob, password: pw })).status, 200);
+  assert.equal((await notes(bob)).length, 0);
+  assert.equal((await get()).payments.find((p) => p.id === 'crm3').account, null);
 });

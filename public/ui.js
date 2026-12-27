@@ -30,6 +30,14 @@ export async function api(method, route, body, query = '') {
   if (!res.ok) throw Object.assign(new Error(out.error), { status: res.status });
   return out;
 }
+/** Saves rows as a CSV file. */
+export function saveCsv(name, rows) {
+  // A leading apostrophe stops spreadsheets from running imported text as a formula.
+  const cell = (x) => `"${String(x ?? '').replace(/^(?=[=+@\t]|-\D)/, "'").replace(/"/g, '""')}"`;
+  const csv = rows.map((r) => r.map(cell).join(',')).join('\r\n');
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob(['\uFEFF', csv], { type: 'text/csv' })), download: [name, today()].join('-') + '.csv' });
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
 let toastTimer;
 export function toast(text, action, run) {
   toastEl.innerHTML = `<span>${esc(T(text))}</span>${action ? `<button>${esc(action)}</button>` : ''}`;

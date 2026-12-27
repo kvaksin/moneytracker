@@ -2,21 +2,22 @@ import { parseCsv, parseXlsx, readStatement, suggest, storedAmount, toCents, mer
 import { LANG, LOCALE, setLang, tr, T, shownName, storedName } from './i18n.js';
 import { MAX_NAMES, canSend, looksLikePerson } from './names.js';
 import { analyse, categoryIn } from './advice.js';
-import { $, CURRENCIES, addPersonSheet, api, attempt, caps, esc, head, iso, langButtons, monthName, on, onSubmit, openSheet, personSheet, sheet, shortDate, sum, toast, today } from './ui.js';
+import { findPayments, foundTotals } from './find.js';
+import { $, CURRENCIES, addPersonSheet, api, attempt, caps, esc, head, iso, langButtons, monthName, on, onSubmit, openSheet, personSheet, saveCsv, sheet, shortDate, sum, toast, today } from './ui.js';
 
 const app = $('#app');
 const KIND = { expense: tr`Spent`, income: tr`Income`, saving: tr`Put aside` };
 const shift = (month, n) => { const [y, m] = month.split('-').map(Number); return iso(new Date(y, m - 1 + n, 1)).slice(0, 7); };
-const dayName = (d) => d === today() ? tr`Today` : caps(new Date(`${d}T12:00`).toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'long' }));
+const dayName = (d) => d === today() ? tr`Today` : caps(new Date(`${d}T12:00`).toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'long', ...(d.slice(0, 4) === today().slice(0, 4) ? {} : { year: 'numeric' }) }));
 
-const S = { data: null, tab: 'overview', month: today().slice(0, 7), cur: 'EUR', tx: [], filter: null, review: null, auth: 'signup', check: null, chat: [], analyses: {} };
+const S = { data: null, tab: 'overview', month: today().slice(0, 7), cur: 'EUR', tx: [], filter: null, find: null, all: null, review: null, auth: 'signup', check: null, chat: [], analyses: {} };
 
 const money = (cents, cur = S.cur) => sum(cents, cur);
 async function refresh() {
-  const [data, tx, check] = await Promise.all([api('GET', 'bootstrap'), api('GET', 'transactions', null, `?month=${S.month}`), api('GET', 'checkup', null, `?today=${today()}`)]);
+  const [data, tx, check, all] = await Promise.all([api('GET', 'bootstrap'), api('GET', 'transactions', null, `?month=${S.month}`), api('GET', 'checkup', null, `?today=${today()}`), S.find && api('GET', 'transactions', null, '?month=all')]);
   if (!S.data) S.cur = data.user.currency;
   for (const c of data.categories) c.name = shownName(c.name);
-  S.data = data; S.tx = tx; S.check = check;
+  S.data = data; S.tx = tx; S.check = check; if (all) S.all = all;
   render();
 }
 on.loggedOut = () => { S.data = null; if (sheet.open) sheet.close(); render(); };
@@ -442,17 +443,67 @@ function trend() {
     }).join('')}</div></section>`;
 }
 
+const byDay = (list) => {
+  const days = new Map();
+  for (const t of list) days.set(t.date, [...(days.get(t.date) ?? []), t]);
+  return [...days].map(([d, txs]) => `<h2 class="day">${esc(dayName(d))}</h2><section class="card list">${txs.map(txRow).join('')}</section>`).join('');
+};
+/* Finding payments in every month at once. The list is fetched when it opens and searched on the device. */
+const FOUND = 100;
+async function openFind() {
+  Object.assign(S, { find: { text: '', kind: '', from: '', to: '', show: FOUND }, all: null, filter: null });
+  const mine = S.find;
+  render(); scrollTo(0, 0); $('#findtext').focus();
+  try {
+    const all = await api('GET', 'transactions', null, '?month=all');
+    if (S.find === mine) { S.all = all; showFound(); }
+  } catch (e) { if (S.find === mine) { S.find = null; render(); } throw e; }
+}
+function findScreen() {
+  const f = S.find;
+  return tr`<div class="row"><h1 class="grow">Find payments</h1><button class="link" id="findclose">Close</button></div>
+    <section class="card"><input type="search" id="findtext" maxlength="100" autocomplete="off" enterkeyhint="search" placeholder="Shop, note, category or amount" aria-label="Shop, note, category or amount" value="${esc(f.text)}">
+      <div class="seg kinds" role="group" aria-label="Type">${[['', tr`All`], ...Object.entries(KIND)].map(([k, l]) => `<button data-findkind="${k}" aria-pressed="${k === f.kind}">${l}</button>`).join('')}</div>
+      <div class="two"><label class="field">From<input type="date" id="findfrom" value="${f.from}"></label><label class="field">To<input type="date" id="findto" value="${f.to}"></label></div></section>
+    <div id="found">${found()}</div>`;
+}
+function found() {
+  if (!S.all) return tr`<p class="soft" role="status">Loading…</p>`;
+  const f = S.find, list = findPayments(S.all, f, (t) => catOf(t.category_id)?.name), totals = Object.entries(foundTotals(list));
+  const line = ([cur, sums]) => Object.keys(KIND).filter((k) => k in sums).map((k) => `<span><i class="dot k-${k}"></i>${KIND[k]} <b class="num">${money(sums[k], cur)}</b></span>`).join('');
+  return tr`<section class="card"><div class="row"><b class="grow" role="status">${list.length === 1 ? tr`1 payment` : tr`${list.length} payments`}</b>${f.text || f.kind || f.from || f.to ? tr`<button class="link" id="findclear">Clear</button>` : ''}</div>
+      ${totals.map((t) => `<div class="foundsums">${line(t)}</div>`).join('')}</section>
+    ${list.length ? byDay(list.slice(0, f.show)) : tr`<section class="card"><p class="soft">No payments match. Try fewer words or other dates.</p></section>`}
+    ${list.length > f.show ? tr`<button class="btn quiet" id="findmore">Show more</button>` : ''}`;
+}
+function showFound() {
+  $('#found').innerHTML = found();
+  const more = $('#findmore'), clear = $('#findclear');
+  if (more) more.onclick = () => { S.find.show += FOUND; showFound(); };
+  if (clear) clear.onclick = () => { S.find = { text: '', kind: '', from: '', to: '', show: FOUND }; render(); $('#findtext').focus(); };
+}
+function wireFind() {
+  const change = (key, value) => { S.find[key] = value; S.find.show = FOUND; showFound(); };
+  $('#findtext').oninput = (e) => change('text', e.target.value);
+  $('#findtext').onkeydown = (e) => { if (e.key === 'Enter') e.target.blur(); }; // puts the phone keyboard away
+  $('#findfrom').onchange = (e) => change('from', e.target.value);
+  $('#findto').onchange = (e) => change('to', e.target.value);
+  const kinds = app.querySelectorAll('[data-findkind]');
+  kinds.forEach((b) => { b.onclick = () => { kinds.forEach((x) => x.setAttribute('aria-pressed', x === b)); change('kind', b.dataset.findkind); }; });
+  $('#findclose').onclick = () => { S.find = null; S.all = null; render(); scrollTo(0, 0); };
+  showFound();
+}
+
 function activity() {
+  if (S.find) return findScreen();
   const f = S.filter;
   const list = S.tx.filter((t) => t.currency === S.cur && (!f || !t.own && (t.category_id ?? 'none') === f && (f !== 'none' || t.kind === 'expense')));
-  const days = Map.groupBy ? Map.groupBy(list, (t) => t.date) : list.reduce((m, t) => m.set(t.date, [...(m.get(t.date) ?? []), t]), new Map());
   const loose = S.tx.filter((t) => t.kind === 'expense' && !t.category_id && !t.own && t.currency === S.cur).length;
-  return tr`${monthHeader()}${currencyTabs()}
+  return tr`${monthHeader()}<button class="btn quiet" data-find>🔍 Find payments</button>${currencyTabs()}
     ${f ? tr`<div class="card row" style="display:flex"><span class="grow clip">${esc(f === 'none' ? '❔ Uncategorised' : `${catOf(f)?.emoji} ${catOf(f)?.name}`)} · <b class="num">${money(list.reduce((n, t) => n + t.amount, 0))}</b></span><button class="link" data-clear>Show all</button></div>`
       : loose ? tr`<button class="btn quiet" data-filter="none">Show ${loose} uncategorised</button>` : ''}
     ${S.data.ai.available && loose ? tr`<button class="btn quiet" data-ai="sort">🪄 Sort with AI</button>` : ''}
-    ${[...days].map(([d, txs]) => `<h2 class="day">${esc(dayName(d))}</h2><section class="card list">${txs.map(txRow).join('')}</section>`).join('')
-      || tr`<section class="card"><p class="soft">Nothing recorded this month.</p></section>`}
+    ${byDay(list) || tr`<section class="card"><p class="soft">Nothing recorded this month.</p></section>`}
     <button class="btn quiet" data-tab="importer">Import Revolut statement</button>`;
 }
 function txRow(t) {
@@ -569,7 +620,7 @@ async function saveImport() {
     const r = await api('POST', 'import', { batch, rows: part, others: keys.filter((k) => !sent.has(k)) });
     added += r.added; skipped += r.skipped; paired += r.paired;
   }
-  S.review = null; S.tab = 'overview'; S.filter = null;
+  S.review = null; S.tab = 'overview'; S.filter = null; S.find = null;
   S.month = rows.reduce((m, r) => (r.date > m ? r.date : m), '').slice(0, 7) || S.month;
   await refresh();
   scrollTo(0, 0);
@@ -726,7 +777,7 @@ function renderLanding() {
   onSubmit($('form', app), async (f) => {
     await api('POST', S.auth, f);
     localStorage.setItem('known', '1');
-    Object.assign(S, { tab: 'overview', month: today().slice(0, 7), filter: null, review: null, chat: [], analyses: {} });
+    Object.assign(S, { tab: 'overview', month: today().slice(0, 7), filter: null, find: null, all: null, review: null, chat: [], analyses: {} });
     await refresh();
   });
 }
@@ -738,13 +789,14 @@ app.addEventListener('click', (e) => {
   if (!b || !S.data) return;
   const d = b.dataset;
   if ('add' in d) txSheet(null, S.tab === 'activity' && S.filter && catOf(S.filter) ? { kind: catOf(S.filter).kind, category_id: S.filter } : {});
-  else if (d.tab) { S.tab = d.tab; S.filter = null; render(); scrollTo(0, 0); }
+  else if (d.tab) { Object.assign(S, { tab: d.tab, filter: null, find: null, all: null }); render(); scrollTo(0, 0); }
+  else if ('find' in d) attempt(openFind);
   else if (d.month) attempt(() => setMonth(shift(S.month, +d.month)));
   else if (d.goto) attempt(() => setMonth(d.goto));
   else if (d.cur) { S.cur = d.cur; render(); }
-  else if (d.filter) { S.filter = d.filter; S.tab = 'activity'; render(); scrollTo(0, 0); }
+  else if (d.filter) { S.filter = d.filter; S.find = null; S.tab = 'activity'; render(); scrollTo(0, 0); }
   else if ('clear' in d) { S.filter = null; render(); }
-  else if (d.tx) { const t = S.tx.find((x) => x.id === d.tx); (t.own ? ownSheet : txSheet)(t); }
+  else if (d.tx) { const t = (S.find ? S.all : S.tx).find((x) => x.id === d.tx); (t.own ? ownSheet : txSheet)(t); }
   else if (d.chatadd) {
     const [i, k] = d.chatadd.split('.').map(Number), a = S.chat[i].add[k];
     b.disabled = true;
@@ -789,6 +841,7 @@ app.addEventListener('click', (e) => {
   });
 });
 const wire = {
+  activity() { if (S.find) wireFind(); },
   chat: wireChat,
   importer() {
     const file = $('#file');
@@ -813,11 +866,7 @@ const wire = {
     $('#logout').onclick = () => attempt(async () => { await api('POST', 'logout', {}); S.data = null; S.auth = 'login'; render(); });
     $('#export').onclick = () => attempt(async () => {
       const all = await api('GET', 'transactions', null, '?month=all');
-      // A leading apostrophe stops spreadsheets from running imported text as a formula.
-      const cell = (x) => `"${String(x ?? '').replace(/^(?=[=+@\t]|-\D)/, "'").replace(/"/g, '""')}"`;
-      const csv = [[tr`Date`, tr`Type`, tr`Category`, tr`Amount`, tr`Currency`, tr`Note`], ...all.map((t) => [t.date, t.own ? tr`Between own accounts` : KIND[t.kind], catOf(t.category_id)?.name, (t.amount / 100).toFixed(2), t.currency, t.note])].map((r) => r.map(cell).join(',')).join('\r\n');
-      const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob(['\uFEFF', csv], { type: 'text/csv' })), download: `moneytrail-${today()}.csv` });
-      a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      saveCsv('moneytrail', [[tr`Date`, tr`Type`, tr`Category`, tr`Amount`, tr`Currency`, tr`Note`], ...all.map((t) => [t.date, t.own ? tr`Between own accounts` : KIND[t.kind], catOf(t.category_id)?.name, (t.amount / 100).toFixed(2), t.currency, t.note])]);
     });
   },
 };

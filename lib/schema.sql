@@ -187,3 +187,17 @@ create table if not exists payments (
 );
 create index if not exists payments_sub on payments (sub_id);
 alter table stripe_subs drop column if exists paid_until;
+-- The admin's own notes about customers: status, how to reach them, when to get back to them.
+create table if not exists crm (
+  account_id uuid primary key references accounts(id) on delete cascade,
+  stage text not null default 'new' check (stage in ('new','active','risk','lost')),
+  contact text not null default '',
+  follow_up date
+);
+create table if not exists crm_notes (
+  id uuid primary key default gen_random_uuid(),
+  account_id uuid not null references accounts(id) on delete cascade,
+  text text not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists crm_notes_account on crm_notes (account_id, created_at desc);

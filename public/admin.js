@@ -1,26 +1,27 @@
 // The admin page (/admin): every tenant with its plan, people, payments and AI use.
 // It only ever receives account data and counts, never anyone's payments or categories.
 import { LANG, LOCALE, setLang, tr, T } from './i18n.js';
-import { $, CURRENCIES, addPersonSheet, api, attempt, esc, head, iso, langButtons, monthName, nameField, on, onSubmit, openSheet, ownPassword, passwordField, personSheet, sheet, shortDate, sum, toast, today } from './ui.js';
+import { lastMonths, monthlyIncome, received } from './crm.js';
+import { $, CURRENCIES, addPersonSheet, api, attempt, esc, head, iso, langButtons, monthName, nameField, on, onSubmit, openSheet, ownPassword, passwordField, personSheet, saveCsv, sheet, shortDate, sum, toast, today } from './ui.js';
 
 const app = $('#app');
-const S = { accounts: null, usage: [], ai: null, stripe: null, find: '', show: 'all', sort: 'name', down: false };
+const S = { accounts: null, usage: [], ai: null, stripe: null, crm: null, stage: 'all', find: '', show: 'all', sort: 'name', down: false };
 const month = () => new Date().toISOString().slice(0, 7);
 
 async function load() {
-  const [accounts, usage, ai, stripe] = await Promise.all(['accounts', 'usage', 'ai-daily', 'pay-pages'].map((r) => api('GET', r)));
-  Object.assign(S, { accounts, usage, ai, stripe });
+  const [accounts, usage, ai, stripe, crm] = await Promise.all(['accounts', 'usage', 'ai-daily', 'pay-pages', 'crm'].map((r) => api('GET', r)));
+  Object.assign(S, { accounts, usage, ai, stripe, crm });
   render();
 }
 
 /* ---------- frame ---------- */
-const VIEWS = { tenants, ai: aiUse, payments };
+const VIEWS = { tenants, crm, ai: aiUse, payments };
 const view = () => (Object.hasOwn(VIEWS, location.hash.slice(1)) ? location.hash.slice(1) : 'tenants');
 const brand = (rest) => tr`<header class="admin-top"><div class="brand"><img src="/icon-192.png" alt="">Moneytrail <span class="soft">Admin</span></div>${rest}</header>`;
 function render() {
   if (!S.accounts) return;
   const now = view(), link = (id, label) => `<a href="#${id}" ${now === id ? 'aria-current="page"' : ''}>${label}</a>`;
-  app.innerHTML = tr`<main class="admin">${brand(tr`<nav class="admin-nav" aria-label="Admin">${link('tenants', tr`Tenants`)}${link('ai', tr`AI`)}${link('payments', tr`Payments`)}</nav><a class="link small" href="/">Back to the app</a>`)}
+  app.innerHTML = tr`<main class="admin">${brand(tr`<nav class="admin-nav" aria-label="Admin">${link('tenants', tr`Tenants`)}${link('crm', tr`CRM`)}${link('ai', tr`AI`)}${link('payments', tr`Payments`)}</nav><a class="link small" href="/">Back to the app</a>`)}
     ${VIEWS[now]()}
     <footer class="row small soft"><div class="seg langs" role="group" aria-label="Language">${langButtons()}</div><span class="grow"></span><button class="link" id="logout">Log out</button></footer></main>`;
   wire[now]?.();
@@ -164,6 +165,80 @@ function addMonths(date, n, days = 0) {
   return iso(new Date(y, m - 1 + n, Math.min(d, new Date(y, m + n, 0).getDate()) + days));
 }
 
+/* ---------- CRM ---------- */
+const STAGES = { new: tr`New tenant`, active: tr`Active`, risk: tr`At risk`, lost: tr`Lost` };
+const recordOf = (id) => S.crm.people.find((x) => x.id === id) ?? { id, stage: 'new', contact: '', follow: null };
+const paidBy = (id) => S.crm.payments.filter((p) => p.account === id);
+const due = (r) => !!r.follow && r.follow <= today();
+const late = (a) => !!a.paid && a.paid < today();
+/** Sums per currency, side by side. */
+const amounts = (sums) => Object.entries(sums).map(([cur, n]) => `<span class="num">${sum(Math.round(n), cur)}</span>`).join(' + ') || '–';
+const nextPayment = (a) => (a.paid ? `<span class="num">${esc(shortDate(a.paid))}</span>${late(a) ? tr`<span class="small error">Payment is late</span>` : ''}` : '<span class="soft">–</span>');
+const payState = (p) => (p.refunded ? tr`Refunded` : p.reverted ? tr`Taken back` : tr`Received`);
+const payer = (p) => S.accounts.find((a) => a.id === p.account)?.name ?? tr`Unknown or deleted tenant`;
+const CRM_SHOW = { all: [tr`All`, () => true], follow: [tr`To follow up`, (a) => due(recordOf(a.id))], ...Object.fromEntries(Object.entries(STAGES).map(([id, label]) => [id, [label, (a) => recordOf(a.id).stage === id]])) };
+function crmRows() {
+  const words = S.find.trim().toLowerCase();
+  const list = S.accounts.filter((a) => !a.admin && CRM_SHOW[S.stage][1](a) && (!words || [a.name, recordOf(a.id).contact, ...a.people.map((p) => p.username)].some((n) => n.toLowerCase().includes(words))));
+  // Whoever is waiting for an answer comes first, then late payments.
+  const rank = (a) => (due(recordOf(a.id)) ? 0 : late(a) ? 1 : 2);
+  list.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+  if (!list.length) return tr`<tr><td colspan="7" class="soft">No tenants match.</td></tr>`;
+  return list.map((a) => {
+    const r = recordOf(a.id);
+    return `<tr><th scope="row"><button data-customer="${a.id}">${esc(a.name)}</button>${r.contact ? `<span class="small soft clip">${esc(r.contact)}</span>` : ''}</th>
+      <td>${STAGES[r.stage]}${due(r) ? tr`<span class="small error">Follow up</span>` : ''}</td>
+      <td>${a.last ? `<span class="num">${sum(a.last.amount, a.last.currency)}</span><span class="small soft">${esc(shortDate(a.last.date))}</span>` : '<span class="soft">–</span>'}</td>
+      <td>${nextPayment(a)}</td><td class="num">${dollars(usageOf(a.id).cost)}</td><td class="num">${amounts(received(paidBy(a.id)))}</td><td>${r.follow ? esc(shortDate(r.follow)) : '<span class="soft">–</span>'}</td></tr>`;
+  }).join('');
+}
+function incomeChart() {
+  const totals = Object.entries(received(S.crm.payments)).sort((a, b) => b[1] - a[1]), months = lastMonths(month(), 12);
+  if (!totals.length) return tr`<p class="soft">No Stripe payments yet.</p>`;
+  return totals.map(([cur]) => {
+    const per = months.map((m) => received(S.crm.payments, m)[cur] ?? 0), top = Math.max(1, ...per);
+    return tr`<div class="usage"><h3>${esc(cur)}</h3><div class="days year" role="img" aria-label="${esc(months.map((m, i) => `${monthName(m)}: ${sum(per[i], cur)}`).join('; '))}">${per.map((n, i) => `<span title="${esc(`${monthName(months[i])}: ${sum(n, cur)}`)}"><i class="k-income" style="height:${n / top * 100}%"></i></span>`).join('')}</div>
+      <div class="row small soft"><span class="grow">${esc(monthName(months[0]))}</span><span>${esc(monthName(months.at(-1)))}</span></div><p class="small soft">This month ${sum(per.at(-1), cur)}, last month ${sum(per.at(-2), cur)}.</p></div>`;
+  }).join('');
+}
+const payRow = (p, name) => `<tr><td>${esc(shortDate(p.date))}</td>${name ? `<td>${esc(payer(p))}</td>` : ''}<td class="num">${sum(p.amount, p.currency)}${p.reverted ? `<br><span class="small soft">${payState(p)}</span>` : ''}</td></tr>`;
+function crm() {
+  const list = S.accounts.filter((a) => !a.admin), pays = S.crm.payments;
+  const tile = (label, value) => `<div class="card"><span class="soft small">${label}</span><b class="num">${value}</b></div>`;
+  return tr`<h1>CRM</h1><p class="soft">What each tenant pays you and costs you, with your own notes. Tenants’ own payments stay private.</p>
+    <div class="admin-tiles">${tile(tr`Received this month`, amounts(received(pays, month())))}${tile(tr`Expected per month`, amounts(monthlyIncome(list)))}${tile(tr`Received in total`, amounts(received(pays)))}${tile(tr`AI cost in total`, dollars(usageOf().cost))}</div>
+    <div class="admin-tools"><input type="search" id="find" placeholder="Search by tenant or contact" aria-label="Search by tenant or contact" autocomplete="off" autocapitalize="none" spellcheck="false" value="${esc(S.find)}">
+      <div class="chips" role="group" aria-label="Show">${Object.entries(CRM_SHOW).map(([id, [label, test]]) => `<button data-stage="${id}" aria-pressed="${S.stage === id}">${label} <span class="num">${list.filter(test).length}</span></button>`).join('')}</div></div>
+    <section class="card tenant-list"><table><thead><tr>${[tr`Tenant`, tr`Status`, tr`Last payment`, tr`Next payment`, tr`AI cost`, tr`Received`, tr`Follow up`].map((x, i) => `<th scope="col" class="small soft${i === 4 || i === 5 ? ' num' : ''}">${x}</th>`).join('')}</tr></thead><tbody>${crmRows()}</tbody></table></section>
+    <div class="halves"><section class="card"><h2>Income, last 12 months</h2>${incomeChart()}</section>
+      <section class="card usage"><h2>Latest payments</h2>${pays.length ? tr`<div class="scroll"><table class="pays named"><thead><tr><th scope="col">Date</th><th scope="col">Tenant</th><th scope="col">Amount</th></tr></thead><tbody>${pays.slice(0, 10).map((p) => payRow(p, true)).join('')}</tbody></table></div><button class="btn quiet" id="paycsv">Download all payments as CSV</button>` : tr`<p class="soft">No Stripe payments yet.</p>`}</section></div>
+    <p class="small soft">Money received is before Stripe’s fees and tax. Payments you took back are left out. AI cost is an estimate in US dollars.</p>`;
+}
+async function backToCustomer(id, message) { await load(); const a = S.accounts.find((x) => x.id === id); if (a) customerSheet(a); else sheet.close(); toast(message); }
+function customerSheet(a) {
+  const r = recordOf(a.id), pays = paidBy(a.id), notes = S.crm.notes.filter((n) => n.account === a.id);
+  openSheet(tr`<div class="advice">${head(a.name)}<p class="soft">${planLine(a)} · joined ${esc(shortDate(a.created))}</p>
+    <div class="stats"><div><span class="soft small">Received</span><b class="num">${amounts(received(pays))}</b></div><div><span class="soft small">AI cost</span><b class="num">${dollars(usageOf(a.id).cost)}</b></div><div><span class="soft small">Next payment</span><b>${nextPayment(a)}</b></div></div>
+    <div class="halves"><div><form id="crmform"><h3>Customer</h3><label class="field">Status<select name="stage">${Object.entries(STAGES).map(([id, label]) => `<option value="${id}" ${r.stage === id ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
+      <label class="field">Contact (optional)<input name="contact" maxlength="200" autocomplete="off" placeholder="Name, email or phone" value="${esc(r.contact)}"></label>
+      <label class="field">Follow up on (optional)<input type="date" name="follow" value="${r.follow ?? ''}"></label>
+      <p class="error" role="alert"></p><button class="btn" type="submit">Save</button></form>
+      <section class="usage"><h3>Payments</h3>${pays.length ? `<div class="scroll"><table class="pays"><tbody>${pays.map((p) => payRow(p, false)).join('')}</tbody></table></div>` : tr`<p class="small soft">No Stripe payments yet.</p>`}</section>
+      <button class="btn quiet" type="button" id="plan">Plan, people and AI limits</button></div>
+    <div><form id="noteform"><h3>Notes</h3><label class="field">New note<textarea name="text" required maxlength="1000" rows="3"></textarea></label><p class="error" role="alert"></p><button class="btn quiet" type="submit">Add note</button></form>
+      ${notes.length ? `<ul class="plain notes">${notes.map((n) => tr`<li><span class="row small soft"><span class="grow">${esc(shortDate(n.date))}</span><button class="link" type="button" data-note="${n.id}">Delete</button></span><p>${esc(n.text)}</p></li>`).join('')}</ul>` : tr`<p class="small soft">No notes yet. Only admins see them.</p>`}</div></div></div>`, true);
+  // Either button saves both halves, so nothing typed on the other side is lost.
+  const save = async () => {
+    const f = Object.fromEntries(new FormData($('#crmform', sheet))), text = $('[name=text]', sheet).value.trim();
+    await api('PUT', 'crm', { id: a.id, stage: f.stage, contact: f.contact, follow: f.follow || null });
+    if (text) await api('POST', 'crm', { id: a.id, text });
+    await backToCustomer(a.id, text ? tr`Note added` : tr`Saved`);
+  };
+  onSubmit($('#crmform', sheet), save); onSubmit($('#noteform', sheet), save);
+  sheet.querySelectorAll('[data-note]').forEach((b) => { b.onclick = () => { if (confirm(tr`Delete this note?`)) attempt(async () => { await api('DELETE', 'crm', { note: b.dataset.note }); await backToCustomer(a.id, tr`Deleted`); }); }; });
+  $('#plan', sheet).onclick = () => tenantSheet(a);
+}
+
 /* ---------- AI use ---------- */
 const FEATURES = { chat: tr`💬 Chat`, advice: tr`✨ Advice`, analysis: tr`📊 Analyses`, sort: tr`🪄 Sorting`, scan: tr`📷 Bill scanner` };
 const byFeature = (rows) => Object.entries(rows.reduce((o, x) => { const f = (o[x.feature] ??= { requests: 0, tokens: 0, cost: 0 }); f.requests += x.requests; f.tokens += x.tokens; f.cost += x.cost; return o; }, {})).sort((a, b) => b[1].cost - a[1].cost);
@@ -241,16 +316,22 @@ const wire = {
     // Only the rows are drawn again, so the search field keeps its focus.
     $('#find').oninput = (e) => { S.find = e.target.value; $('.tenant-list tbody').innerHTML = tenantRows(); };
   },
+  crm() {
+    $('#find').oninput = (e) => { S.find = e.target.value; $('.tenant-list tbody').innerHTML = crmRows(); };
+    if ($('#paycsv')) $('#paycsv').onclick = () => saveCsv('moneytrail-payments', [[tr`Date`, tr`Tenant`, tr`Amount`, tr`Currency`, tr`Paid until`, tr`Status`], ...S.crm.payments.map((p) => [p.date, payer(p), (p.amount / 100).toFixed(2), p.currency, p.until, payState(p)])]);
+  },
   payments() {
     onSubmit($('#stripeform'), async (f) => { await api('PUT', 'pay-pages', { month: f.month.trim() || null, year: f.year.trim() || null, portal: f.portal.trim() || null }); await load(); toast(tr`Saved`); });
     $('#copyhook').onclick = () => attempt(async () => { await navigator.clipboard.writeText(HOOK); toast(tr`Copied`); });
   },
 };
 app.addEventListener('click', (e) => {
-  const row = e.target.closest('.tenant-list tbody tr'), b = e.target.closest('button') ?? (row && $('[data-tenant]', row)), d = b?.dataset;
+  const row = e.target.closest('.tenant-list tbody tr'), b = e.target.closest('button') ?? (row && $('[data-tenant], [data-customer]', row)), d = b?.dataset;
   if (!d) return;
   if (d.lang) { if (d.lang !== LANG) setLang(d.lang); }
   else if (d.tenant) tenantSheet(S.accounts.find((a) => a.id === d.tenant));
+  else if (d.customer) customerSheet(S.accounts.find((a) => a.id === d.customer));
+  else if (d.stage) { S.stage = d.stage; render(); $(`[data-stage="${d.stage}"]`).focus(); }
   else if (d.show) { S.show = d.show; render(); $(`[data-show="${d.show}"]`).focus(); }
   else if (d.sort) {
     // Names start at A; numbers and dates start with the highest or newest.
@@ -258,7 +339,7 @@ app.addEventListener('click', (e) => {
     S.sort = d.sort; render(); $(`[data-sort="${d.sort}"]`).focus();
   } else if ('aicap' in d) allCapSheet();
 });
-addEventListener('hashchange', () => { if (sheet.open) sheet.close(); render(); scrollTo(0, 0); });
+addEventListener('hashchange', () => { if (sheet.open) sheet.close(); S.find = ''; render(); scrollTo(0, 0); });
 
 document.documentElement.lang = LANG;
 document.title = tr`Moneytrail Admin`;
