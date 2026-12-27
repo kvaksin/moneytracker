@@ -51,6 +51,8 @@ export const FR = {
   "One time": "Une seule fois",
   "Every month": "Chaque mois",
   "Price in {0}": "Prix en {0}",
+  "Check the price": "Vérifier le prix",
+  "Type a price first, for example 600.": "Saisissez d’abord un prix, par exemple 600.",
   "Yes": "Oui",
   "Yes, but it is tight": "Oui, mais c’est juste",
   "Only by saving less": "Seulement en épargnant moins",

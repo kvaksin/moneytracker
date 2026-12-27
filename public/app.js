@@ -232,6 +232,7 @@ function affordSheet() {
   openSheet(tr`<form>${head(tr`Can I afford it?`)}
     <div class="seg"><button type="button" data-every="" aria-pressed="true">One time</button><button type="button" data-every="1" aria-pressed="false">Every month</button></div>
     <label class="field">Price in ${esc(cur)}<input name="price" inputmode="decimal" autocomplete="off" maxlength="12"></label>
+    <button class="btn" type="submit">Check the price</button>
     <div id="verdict" aria-live="polite"></div>
     <p class="small soft">Worked out on this device from payments up to ${esc(f.upTo === today() ? tr`today` : dayName(f.upTo))}, your usual spending and bills. Money already in your bank account is not known here, so this is a guide.</p></form>`);
   const form = $('form', sheet), out = $('#verdict', form);
@@ -250,7 +251,11 @@ function affordSheet() {
     out.innerHTML = `<div class="card verdict"><p class="left-over">${title}</p><p>${text}</p>${why}</div>`;
   };
   form.elements.price.oninput = show;
-  form.onsubmit = (e) => { e.preventDefault(); show(); form.elements.price.blur(); };
+  form.onsubmit = (e) => {
+    e.preventDefault(); show();
+    if (out.innerHTML) { form.elements.price.blur(); out.scrollIntoView({ block: 'nearest' }); return; }
+    out.innerHTML = tr`<p class="error">Type a price first, for example 600.</p>`; form.elements.price.focus();
+  };
   form.querySelectorAll('[data-every]').forEach((b) => { b.onclick = () => { every = !!b.dataset.every; form.querySelectorAll('[data-every]').forEach((x) => x.setAttribute('aria-pressed', x === b)); show(); }; });
   form.elements.price.focus();
 }
