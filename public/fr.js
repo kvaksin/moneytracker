@@ -951,7 +951,8 @@ export const FR = {
   "1 month": "1 mois",
   "Earlier": "Mois précédents",
   "Later months": "Mois suivants",
-  "The whole month.": "Le mois entier.",
-  "Payments up to {0}.": "Paiements jusqu’au {0}.",
   "{0} mo": "{0} mois",
+  "Total income and spending": "Total des revenus et dépenses",
+  "This month is not over yet.": "Ce mois n’est pas encore terminé.",
+  "Spent more than came in": "Dépensé en plus des revenus",
 };

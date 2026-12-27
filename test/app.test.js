@@ -1411,6 +1411,8 @@ test('reports: averages use full months, own money is left out, and the parts ad
   assert.deepEqual(r.months.map((m) => m.month), ['2026-09', '2026-10', '2026-11', '2026-12']);
   assert.deepEqual(r.full, ['2026-09', '2026-10', '2026-11']);
   assert.deepEqual(r.avg, { income: 200000, expense: 120000, saving: 0, kept: 0.4 });
+  assert.deepEqual(r.total, { income: 600000, expense: 505000, saving: 0, left: 95000 }); // the unfinished month counts in totals
+  for (const span of [1, 3, 6, 9, 12]) { const x = report(list, { span, cur: 'EUR', today: '2026-12-27' }); assert.deepEqual(x.total, { income: 200000 * Math.min(span - 1, 3), expense: span === 1 ? 145000 : span === 3 ? 395000 : 505000, saving: 0, left: x.total.income - x.total.expense }); }
   const spent = r.months.reduce((n, m) => n + m.expense, 0);
   assert.equal(r.categories.reduce((n, c) => n + c.sum, 0), spent); assert.equal(r.shops.reduce((n, s) => n + s.sum, 0), spent);
   assert.deepEqual(r.shops.map((s) => [s.name, s.n, s.sum]), [['Rent', 4, 400000], ['Shop', 4, 105000]]);

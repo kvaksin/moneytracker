@@ -637,9 +637,14 @@ function reports() {
   const bar = (n, of) => `<span class="track" style="display:block"><i class="k-expense" style="width:${Math.max(0, n / of * 100)}%"></i></span>`;
   const tipOf = (m) => [monthName(m.month), tr`In ${money(m.income)}`, tr`Out ${money(m.expense)}`].join('\n');
   const by = months.map((m, i) => ({ month: m.month, n: picked ? picked.by[i] : m.expense })), usual = picked ? picked.avg : avg.expense, showAvg = r.full.length > 1 && usual > 0;
+  const { total } = r, widest = Math.max(1, total.income, total.expense, total.saving);
+  const sum = (k, l, n) => `<div class="sum"><span class="row"><span class="grow">${l}</span><b class="num big">${money(n)}</b></span><span class="track"><i class="k-${k}" style="width:${Math.max(0, n / widest * 100)}%"></i></span></div>`;
   const range = r.full.length > 1 ? tr`Averages use full months: ${esc(monthName(r.full[0]))} to ${esc(monthName(r.full.at(-1)))}.` : r.full.length ? tr`Averages use one full month: ${esc(monthName(r.full[0]))}.` : tr`No full month is recorded yet, so averages will change.`;
   const cards = {
-    tiles: tr`<section class="card"><div><h2>${one ? esc(monthName(to)) : tr`An average month`}</h2><p class="small soft">${!one ? range : r.full.length ? tr`The whole month.` : tr`Payments up to ${esc(shortDate(r.end))}.`}</p></div>
+    totals: tr`<section class="card totals"><div><h2>Total income and spending</h2><p class="small soft">${esc(period)}${to === today().slice(0, 7) ? `. ${tr`This month is not over yet.`}` : ''}</p></div>
+      ${sum('income', tr`Income`, total.income)}${sum('expense', tr`Spending`, total.expense)}${total.saving ? sum('saving', tr`Put aside`, total.saving) : ''}
+      <div class="row line"><b class="grow">${total.left < 0 ? tr`Spent more than came in` : tr`Left over`}</b><b class="num big">${money(Math.abs(total.left))}</b></div></section>`,
+    tiles: one ? '' : tr`<section class="card"><div><h2>An average month</h2><p class="small soft">${range}</p></div>
       <div class="averages">${tile('income', tr`In`, whole(avg.income))}${tile('expense', tr`Out`, whole(avg.expense))}${tile('saving', tr`Put aside`, whole(avg.saving))}${avg.kept === null ? '' : tile('', tr`Income not spent`, `${Math.round(avg.kept * 100)}%`)}</div></section>`,
     inout: tr`<section class="card"><h2>Income and spending</h2><div class="legend small soft"><span><i class="dot k-income"></i>In</span><span><i class="dot k-expense"></i>Out</span></div>
       ${columns(months, (m) => [['k-income', Math.max(0, m.income)], ['k-expense', Math.max(0, m.expense)]], tipOf)}</section>`,
@@ -658,8 +663,8 @@ function reports() {
   };
   if (one) cards.inout = cards.month = cards.kept = ''; // one column says no more than the totals above
   const day = r.pace ? paceChart(r.pace) : '', tip = '<div id="tip" hidden></div>';
-  if (!desk.matches) return `${top}${nav}${cards.tiles}${cards.inout}${day}${cards.month}${cards.cats}${cards.changes}${cards.kept}${cards.shops}${cards.largest}${cards.table}${tip}`;
-  return `${top}${nav}${cards.tiles}<div class="split even"><div>${cards.inout}${cards.month}${cards.cats}${cards.table}</div><div>${day}${cards.kept}${cards.changes}${cards.shops}${cards.largest}</div></div>${tip}`;
+  if (!desk.matches) return `${top}${nav}${cards.totals}${cards.inout}${cards.tiles}${day}${cards.month}${cards.cats}${cards.changes}${cards.kept}${cards.shops}${cards.largest}${cards.table}${tip}`;
+  return `${top}${nav}${cards.totals}${cards.tiles}<div class="split even"><div>${cards.inout}${cards.month}${cards.cats}${cards.table}</div><div>${day}${cards.kept}${cards.changes}${cards.shops}${cards.largest}</div></div>${tip}`;
 }
 function wireReports() {
   if (!S.all) attempt(async () => { const all = await api('GET', 'transactions', null, '?month=all'); if (S.tab === 'reports') { S.all = all; render(); } });

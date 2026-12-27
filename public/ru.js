@@ -407,7 +407,8 @@ export const RU = {
   "1 month": "1 мес.",
   "Earlier": "Раньше",
   "Later months": "Следующие месяцы",
-  "The whole month.": "Весь месяц.",
-  "Payments up to {0}.": "Платежи по {0}",
   "{0} mo": "{0} мес.",
+  "Total income and spending": "Всего доходов и расходов",
+  "This month is not over yet.": "Этот месяц ещё не закончился.",
+  "Spent more than came in": "Потрачено сверх доходов",
 };

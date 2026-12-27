@@ -57,8 +57,10 @@ export function report(all, { span, cur, today, to = today.slice(0, 7) }) {
       .map((c) => ({ ...c, diff: c.now - c.usual })).filter((c) => Math.abs(c.diff) >= 1000).sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff)).slice(0, 5);
     changes = { month: last.month, rows };
   }
+  const total = Object.fromEntries(['income', 'expense', 'saving'].map((k) => [k, add(months, (m) => m[k])]));
+  total.left = total.income - total.expense - total.saving;
   return {
-    months, categories, changes, end, first: first.slice(0, 7), full: full.map((m) => m.month),
+    months, total, categories, changes, end, first: first.slice(0, 7), full: full.map((m) => m.month),
     avg: { income: mean(base, (m) => m.income), expense: mean(base, (m) => m.expense), saving: mean(base, (m) => m.saving), kept: income > 0 ? add(base, (m) => m.kept) / income : null },
     shops: biggest(shops).slice(0, 8), largest,
     // One month has nothing before it, so it is compared with the three before.
