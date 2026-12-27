@@ -1,0 +1,20 @@
+{
+  "name": "money-tracker",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.js",
+    "test": "node --test test/*.test.js",
+    "migrate": "node --env-file=.env.local scripts/migrate.js",
+    "set-password": "node --env-file=.env.local scripts/set-password.js"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "^1.2.2"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4"
+  }
+}
