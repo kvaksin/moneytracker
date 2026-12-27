@@ -53,6 +53,8 @@ alter table transactions add column if not exists pair_off boolean not null defa
 alter table transactions add column if not exists ignored boolean not null default false;
 -- The user classified this payment in the spending check, so it is not asked about again.
 alter table transactions add column if not exists reviewed boolean not null default false;
+-- The user looked at this unusual payment and called it fine, so it is not shown again.
+alter table transactions add column if not exists noted boolean not null default false;
 -- Paid in cash. Once someone logs these, ATM withdrawals would count the same money twice.
 alter table transactions add column if not exists cash boolean not null default false;
 create table if not exists rules (
@@ -223,3 +225,15 @@ alter table users drop constraint if exists users_account_id_fkey;
 alter table users add constraint users_account_id_fkey foreign key (account_id) references accounts(id) on delete set null;
 -- The tenant chosen in this login. Null: not chosen yet.
 alter table sessions add column if not exists account_id uuid references accounts(id) on delete set null;
+
+-- Feature requests. Everyone sees the titles an admin approved; anything else only its author and the admins.
+create table if not exists ideas (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references users(id) on delete cascade,
+  title text not null,
+  detail text not null default '',
+  status text not null default 'new' check (status in ('new', 'approved', 'declined', 'done')),
+  created_at timestamptz not null default now(),
+  decided_at timestamptz
+);
+create index if not exists ideas_user on ideas (user_id);

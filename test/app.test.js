@@ -18,6 +18,8 @@ import { lastMonths, monthlyIncome, perMonth, received } from '../public/crm.js'
 import { eachPhrase, withHoles, storedName } from '../public/i18n.js';
 import { templates } from './templates.js';
 import { forecast } from '../lib/forecast.js';
+import { unusual, upcoming } from '../lib/watch.js';
+import { afford } from '../public/afford.js';
 import { analyse, categoryIn } from '../public/advice.js';
 import { ANALYSES, facts, analysisPrompt, readAnalysis } from '../lib/analyses.js';
 import { deepseek, costOf } from '../lib/deepseek.js';
@@ -521,7 +523,7 @@ test('password strength', () => {
 });
 
 test('every phrase has a Russian translation', () => {
-  const read = (f) => readFileSync(new URL(f, import.meta.url), 'utf8'), missing = new Set(), pages = ['app', 'ui', 'admin'].map((f) => read(`../public/${f}.js`));
+  const read = (f) => readFileSync(new URL(f, import.meta.url), 'utf8'), missing = new Set(), pages = ['app', 'ui', 'admin', 'home'].map((f) => read(`../public/${f}.js`));
   const need = (k) => { if (!RU[k] && !['Moneytrail', 'Revolut'].includes(k)) missing.add(k); };
   const plainText = /^(\/api|\?|&#|moneytrail-|[mc]\{0\}$|(expense|saving):|aria-sort=|\[data-|.*T12:00$)/;
   for (const t of pages.flatMap(templates)) eachPhrase(withHoles(t.parts), (k) => { if (t.tag) need(k); else if (!plainText.test(k)) missing.add(`untagged: ${k}`); });
@@ -762,7 +764,7 @@ test('free plan: ten AI answers a month, Plus and admins are not capped', async 
 
 test('the AI provider is named on the privacy page only', () => {
   const read = (f) => readFileSync(new URL(`../public/${f}`, import.meta.url), 'utf8');
-  for (const f of ['app.js', 'ui.js', 'admin.js', 'ru.js', 'index.html', 'admin.html', 'advice.js', 'names.js']) assert.doesNotMatch(read(f), /deepseek/i, f);
+  for (const f of ['app.js', 'ui.js', 'admin.js', 'home.js', 'ru.js', 'index.html', 'admin.html', 'advice.js', 'names.js']) assert.doesNotMatch(read(f), /deepseek/i, f);
   assert.match(read('privacy.html'), /DeepSeek/);
 });
 
@@ -1000,7 +1002,7 @@ test('the admin page is separate: its own address, its own code, nothing for oth
   assert.match(read('public/admin.html'), /src="\/admin\.js"/);
   // Every address the page calls is either the login or closed to people who are not admins.
   const calls = new Set([...admin.matchAll(/api\('(\w+)', '([\w-]+)'/g)].map((m) => `${m[1]} ${m[2]}`));
-  for (const r of ['accounts', 'usage', 'ai-daily', 'pay-pages', 'crm']) { assert.ok(admin.includes(`'${r}'`)); calls.add(`GET ${r}`); }
+  for (const r of ['accounts', 'usage', 'ai-daily', 'pay-pages', 'crm', 'requests']) { assert.ok(admin.includes(`'${r}'`)); calls.add(`GET ${r}`); }
   for (const c of ['POST login', 'POST logout', 'POST tenant']) assert.ok(calls.delete(c), c);
   const h = createApp(q, {});
   let cookie = '';
@@ -1010,7 +1012,7 @@ test('the admin page is separate: its own address, its own code, nothing for oth
   assert.ok(calls.size > 9);
   for (const c of calls) assert.equal((await u(...c.split(' '))).status, 403, c);
   // The app itself no longer carries the admin screens.
-  for (const r of ['accounts', 'usage', 'ai-daily', 'pay-pages', 'ai-limits', 'revert', 'crm', 'assign', 'open']) assert.doesNotMatch(app, new RegExp(`'${r}'`), r);
+  for (const r of ['accounts', 'usage', 'ai-daily', 'pay-pages', 'ai-limits', 'revert', 'crm', 'assign', 'open', 'requests']) assert.doesNotMatch(app, new RegExp(`'${r}'`), r);
   // Names that are used but neither imported nor defined would only fail when a button is pressed.
   const shared = [...read('public/ui.js').matchAll(/^export (?:async )?(?:const|function) ([\w$]+)/gm)].map((m) => m[1]);
   assert.ok(shared.length > 20);
@@ -1286,4 +1288,85 @@ test('an admin chooses between the admin page, their own account and tenants the
   await boss('POST', 'assign', { id: me.id, account: tenant });
   assert.equal((await boss('DELETE', 'users', { id: me.id, account: tenant, password: pw })).status, 200);
   assert.equal((await boot(boss)).tenants.length, 1);
+});
+
+test('upcoming bills: next 30 days, missed ones, month ends', () => {
+  const rows = [];
+  const add = (merchant, eur, dates, kind = 'expense') => dates.forEach((date) => rows.push({ id: merchant + date, date, kind, merchant, category_id: null, amount: eur * 100 }));
+  add('landlord', 900, ['2026-10-31', '2026-11-30', '2026-12-31']); add('phone', 20, ['2026-10-12', '2026-11-12', '2026-12-12']); add('gym', 30, ['2026-11-02', '2026-12-02']);
+  add('once', 50, ['2026-12-20']); add('to ann lee', 100, ['2026-11-15', '2026-12-15']); add('fund', 100, ['2026-11-16', '2026-12-16'], 'saving'); add('tiny', 2, ['2026-11-17', '2026-12-17']);
+  rows.sort((a, b) => (a.date < b.date ? -1 : 1));
+  const list = (today, paired = ['transfer from ann lee', 'to ann lee']) => upcoming(rows, paired, today).map((b) => [b.merchant, b.date, b.amount / 100, b.missed]);
+  assert.deepEqual(list('2027-01-05'), [['gym', '2027-01-02', 30, true], ['phone', '2027-01-12', 20, false], ['landlord', '2027-01-31', 900, false], ['gym', '2027-02-02', 30, false]]);
+  assert.deepEqual(upcoming([], [], '2027-01-05'), []);
+});
+
+test('unusual payments: twice, price rise, far above usual', () => {
+  let n = 0;
+  const pay = (merchant, eur, ...dates) => dates.map((date) => ({ id: ++n, date, kind: 'expense', merchant, amount: Math.round(eur * 100), noted: false }));
+  const see = (rows, today = '2026-12-27') => unusual(rows.sort((a, b) => (a.date < b.date ? -1 : 1)), [], today).map(({ type, merchant, amount, was, usual, n: times, year }) => [type, merchant, amount / 100, was ?? usual ?? times, year]);
+  assert.deepEqual(see(pay('hotel', 80, '2026-12-20', '2026-12-20')), [['twice', 'hotel', 80, 2, undefined]]);
+  assert.deepEqual(see(pay('tram', 12, '2026-12-20', '2026-12-20', '2026-12-22', '2026-12-22')), []); // a habit
+  assert.deepEqual(see(pay('coffee', 4, '2026-12-20', '2026-12-20')), []);
+  const net = pay('internet', 30, '2026-10-05', '2026-11-05');
+  assert.deepEqual(see([...net, ...pay('internet', 36, '2026-12-05')]), [['rise', 'internet', 36, 3000, 7200]]);
+  assert.deepEqual(see([...net, ...pay('internet', 30.5, '2026-12-05')]), []);
+  assert.deepEqual(see([...pay('power', 60, '2026-10-05'), ...pay('power', 80, '2026-11-05'), ...pay('power', 95, '2026-12-05')]), []); // it always varies
+  const shop = pay('market', 40, '2026-11-01', '2026-11-08', '2026-11-15', '2026-12-01');
+  assert.deepEqual(see([...shop, ...pay('market', 150, '2026-12-10')]), [['large', 'market', 150, 4000, undefined]]);
+  assert.deepEqual(see([...shop, ...pay('market', 150, '2026-12-10')], '2027-02-10'), []); // too long ago
+  assert.deepEqual(see([...pay('to bob ray', 40, '2026-11-01', '2026-11-08', '2026-11-15', '2026-12-01'), ...pay('to bob ray', 150, '2026-12-10')]), []);
+  const double = pay('hotel', 80, '2026-12-20', '2026-12-20'); double[0].noted = true;
+  assert.deepEqual(see(double), []);
+});
+
+test('can I afford it: now, from savings, later, not at this pace', () => {
+  const f = { date: '2027-01-29', free: 50000, saving: 20000, perDay: 3000, month: { left: 30000, saving: 25000 } };
+  assert.deepEqual(afford(f, 20000), { answer: 'yes', left: 30000 });
+  assert.deepEqual(afford(f, 45000), { answer: 'tight', left: 5000 });
+  assert.deepEqual(afford(f, 60000), { answer: 'saving', use: 10000, save: 20000 });
+  assert.deepEqual(afford(f, 80000), { answer: 'wait', months: 1, date: '2027-01-29', left: 0 });
+  assert.deepEqual(afford(f, 100000), { answer: 'wait', months: 2, date: '2027-02-28', left: 10000 });
+  assert.equal(afford({ ...f, free: -5000 }, 12000).use, 17000); // the shortfall comes out of savings too
+  const spent = { ...f, month: { left: -10000, saving: 0 } };
+  assert.deepEqual(afford(spent, 80000), { answer: 'no', cut: 20000, soon: 3 }); // 3 × (200 − 100) covers the missing 300
+  assert.deepEqual([10000, 40000, 60000].map((p) => afford(f, p, true)), [{ answer: 'yes', left: 20000 }, { answer: 'saving', use: 10000, save: 25000 }, { answer: 'no', cut: 30000 }]);
+});
+
+test('an unusual payment called fine stays away, for its own account only', async () => {
+  const a = client('171'), b = client('172');
+  await a('POST', 'signup', { username: 'odd.a', password: pw }); await b('POST', 'signup', { username: 'odd.b', password: pw });
+  const me = (await a('GET', 'bootstrap')).body.user.id;
+  await q(`insert into transactions (user_id, kind, amount_cents, currency, date, note, merchant) select $1,'expense',8000,'EUR','2026-12-20','Hotel','hotel' from generate_series(1,2)`, [me]);
+  const see = async () => (await a('GET', 'checkup', null, 'today=2026-12-27')).body.unusual;
+  const [x] = await see();
+  assert.equal(x.type, 'twice');
+  assert.equal((await b('PUT', 'unusual', { id: x.id })).status, 404);
+  assert.equal((await see()).length, 1);
+  assert.equal((await a('PUT', 'unusual', { id: x.id })).status, 200);
+  assert.deepEqual(await see(), []);
+});
+
+test('feature requests: private until approved, decided by admins only', async () => {
+  const a = client('181'), b = client('182'), boss = client('183');
+  for (const [c, n] of [[a, 'idea.a'], [b, 'idea.b'], [boss, 'idea.boss']]) await c('POST', 'signup', { username: n, password: pw });
+  await q(`update users set is_admin=true where username='idea.boss'`);
+  assert.equal((await a('POST', 'ideas', { title: ' ' })).status, 400);
+  assert.equal((await a('POST', 'ideas', { title: 'Dark charts', detail: 'My reason' })).status, 200);
+  await a('POST', 'ideas', { title: 'Second' });
+  const see = async (c) => (await c('GET', 'ideas')).body.map((x) => [x.title, x.detail, x.status, x.mine]);
+  assert.equal((await see(a)).length, 2);
+  assert.deepEqual(await see(b), []);
+  const list = (await boss('GET', 'requests')).body, id = list.find((x) => x.title === 'Dark charts').id, second = list.find((x) => x.title === 'Second').id;
+  assert.equal((await a('PUT', 'requests', { id, status: 'approved' })).status, 403);
+  assert.equal((await b('DELETE', 'ideas', { id })).status, 404);
+  assert.equal((await boss('PUT', 'requests', { id, status: 'built' })).status, 400);
+  assert.equal((await boss('PUT', 'requests', { id, status: 'approved' })).status, 200);
+  assert.deepEqual(await see(b), [['Dark charts', '', 'approved', false]]); // the title only, and not whose it is
+  assert.equal((await a('DELETE', 'ideas', { id })).status, 404); // decided ones stay
+  assert.equal((await boss('PUT', 'requests', { id: second, status: 'declined' })).status, 200);
+  assert.equal((await see(b)).length, 1);
+  assert.deepEqual((await see(a)).map((x) => x[2]).sort(), ['approved', 'declined']);
+  await a('DELETE', 'account', { password: pw });
+  assert.deepEqual(await see(b), []);
 });

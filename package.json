@@ -10,6 +10,7 @@
     "test": "node --test test/*.test.js",
     "migrate": "node --env-file=.env.local scripts/migrate.js",
     "set-password": "node --env-file=.env.local scripts/set-password.js",
+    "approved": "node --env-file=.env.local scripts/approved.js",
     "make-admin": "node --env-file=.env.local scripts/make-admin.js"
   },
   "dependencies": {

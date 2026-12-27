@@ -3,14 +3,16 @@ import { LANG, LOCALE, setLang, tr, T, shownName, storedName } from './i18n.js';
 import { MAX_NAMES, canSend, looksLikePerson } from './names.js';
 import { analyse, categoryIn } from './advice.js';
 import { findPayments, foundTotals } from './find.js';
+import { afford } from './afford.js';
+import { brandBar, homePage } from './home.js';
 import { $, CURRENCIES, addPersonSheet, api, attempt, caps, esc, head, iso, langButtons, monthName, on, onSubmit, openSheet, personSheet, saveCsv, sheet, shortDate, sum, toast, today } from './ui.js';
 
 const app = $('#app');
 const KIND = { expense: tr`Spent`, income: tr`Income`, saving: tr`Put aside` };
 const shift = (month, n) => { const [y, m] = month.split('-').map(Number); return iso(new Date(y, m - 1 + n, 1)).slice(0, 7); };
-const dayName = (d) => d === today() ? tr`Today` : caps(new Date(`${d}T12:00`).toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'long', ...(d.slice(0, 4) === today().slice(0, 4) ? {} : { year: 'numeric' }) }));
+const dayName = (d) => d === today() ? tr`Today` : caps(new Date(`${d}T12:00`).toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'long', ...(d.slice(0, 4) === today().slice(0, 4) ? {} : { year: 'numeric' }) }).replace(/\s+г\.$/, ''));
 
-const S = { data: null, tab: 'overview', month: today().slice(0, 7), cur: 'EUR', tx: [], filter: null, find: null, all: null, review: null, auth: 'signup', check: null, chat: [], analyses: {} };
+const S = { data: null, tab: 'overview', month: today().slice(0, 7), cur: 'EUR', tx: [], filter: null, find: null, all: null, review: null, auth: null, check: null, chat: [], analyses: {}, ideas: null };
 
 const money = (cents, cur = S.cur) => sum(cents, cur);
 async function refresh() {
@@ -61,7 +63,7 @@ const svg = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>
 function render() {
   if (!S.data) return renderLanding();
   const tab = (id, label) => `<button data-tab="${id}" ${S.tab === id ? 'aria-current="page"' : ''}>${svg(id)}${label}</button>`;
-  app.innerHTML = tr`${S.data.user.acting ? tr`<div class="acting" role="status"><span class="grow">You are in the account of <b>${esc(S.data.user.account)}</b> as administrator.</span><button class="btn" data-leave>Back to admin</button></div>` : ''}<main>${{ overview, activity, categories, more, importer, chat }[S.tab]()}</main>
+  app.innerHTML = tr`${S.data.user.acting ? tr`<div class="acting" role="status"><span class="grow">You are in the account of <b>${esc(S.data.user.account)}</b> as administrator.</span><button class="btn" data-leave>Back to admin</button></div>` : ''}<main>${{ overview, activity, categories, more, importer, chat, ideas }[S.tab]()}</main>
     <nav class="bar"><div>${tab('overview', tr`Overview`)}${tab('activity', tr`Activity`)}
     <button class="add" data-add aria-label="Add money in or out">${svg('add')}</button>
     ${tab('categories', tr`Categories`)}${tab('more', tr`More`)}</div></nav>`;
@@ -90,7 +92,7 @@ function overview() {
       <p class="left-over num">${money(Math.abs(left))}</p></div>
       <div class="stats">${[['income', tr`In`, inn], ['expense', tr`Out`, out], ['saving', tr`Put aside`, saved]].map(([k, l, n]) =>
         `<div><span class="soft small"><i class="dot k-${k}"></i>${l}</span><b class="num clip">${money(n)}</b></div>`).join('')}</div></section>
-    ${forecast()}${checkup()}${tips()}${whereItWent(out)}${goals()}${trend()}`;
+    ${watchCard()}${forecast()}${billsCard()}${checkup()}${tips()}${whereItWent(out)}${goals()}${trend()}`;
 }
 function whereItWent(out) {
   const home = S.cur === S.data.user.currency;
@@ -120,7 +122,73 @@ function forecast() {
     <details><summary>How this is worked out</summary><div>${row(tr`Left from the last salary`, whole(f.now))}${f.extra.map((b) => row(esc(`${spell(b.merchant)}, ${dayName(b.date)}`), `+${whole(b.amount)}`)).join('')}${f.bills.map((b) => row(esc(`${spell(b.merchant)}, ${dayName(b.date)}`), `−${whole(b.amount)}`)).join('')}
       ${row(tr`Usual spending, ${f.left} days`, `−${whole(f.daily)}`)}${f.saving ? row(tr`Usual savings`, `−${whole(f.saving)}`) : ''}</div>
       <p class="small soft">A normal month: ${whole(f.month.income)} in, ${whole(f.month.spending)} spent, ${whole(f.month.saving)} saved, ${f.month.left < 0 ? tr`${whole(-f.month.left)} short` : tr`${whole(f.month.left)} left`}.</p>
-      <p class="small soft">Based on payments up to ${esc(f.upTo === today() ? tr`today` : dayName(f.upTo))}. Deposits, top-ups and transfers between you and yourself are left out. Your bank balance is not known here.${f.short ? tr` There is less than a month of data, so this is a rough guess.` : ''}</p></details>${pick}</section>`;
+      <p class="small soft">Based on payments up to ${esc(f.upTo === today() ? tr`today` : dayName(f.upTo))}. Deposits, top-ups and transfers between you and yourself are left out. Your bank balance is not known here.${f.short ? tr` There is less than a month of data, so this is a rough guess.` : ''}</p></details><button class="btn" data-afford>Can I afford it?</button>${pick}</section>`;
+}
+const onThisMonth = () => S.cur === S.data.user.currency && S.month === today().slice(0, 7);
+/** Recent payments that look wrong, with the reason. */
+function watchCard() {
+  const list = S.check.unusual;
+  if (!onThisMonth() || !list.length) return '';
+  const why = {
+    twice: (x) => x.n === 2 ? tr`Paid twice on the same day` : tr`Paid ${x.n} times on the same day`,
+    rise: (x) => tr`Went up from ${money(x.was)}. That is ${money(x.year)} more a year.`,
+    large: (x) => tr`You usually pay about ${money(x.usual)} here`,
+  };
+  return tr`<section class="card"><div><h2>Unusual payments</h2><p class="small soft">Found by the app, without AI. Tap one to open it.</p></div><div>${list.map((x) =>
+    tr`<div class="group"><button class="row open" data-odd="${x.id}"><span class="grow"><span class="clip" style="display:block">${esc(spell(x.merchant))}</span><span class="small soft">${esc(dayName(x.date))}</span></span><b class="num">${money(x.amount)}</b><span class="soft" aria-hidden="true">›</span></button>
+      <p class="small">${why[x.type](x)}</p><button class="btn quiet" data-fine="${x.id}">That’s fine</button></div>`).join('')}</div></section>`;
+}
+/** Monthly bills of the next 30 days, with payday in between. */
+function billsCard() {
+  const list = S.check.upcoming, f = S.check.forecast;
+  if (!onThisMonth() || !list.length) return '';
+  const missed = list.filter((b) => b.missed), next = list.filter((b) => !b.missed), add = (l) => l.reduce((n, b) => n + b.amount, 0);
+  const pay = f && !f.late && f.date >= today() ? f : null, before = pay && next.filter((b) => b.date < pay.date);
+  const row = (b) => `<div class="row line"><span class="grow"><span class="clip" style="display:block">${esc(spell(b.merchant))}</span><span class="small soft">${esc(dayName(b.date))}</span></span><b class="num">${money(b.amount)}</b></div>`;
+  const rows = next.map((b) => [b.date, row(b)]);
+  if (pay && next.some((b) => b.date >= pay.date)) rows.push([pay.date, tr`<div class="row line payday"><span class="grow">💰 <b>Salary</b><span class="small soft" style="display:block">${esc(dayName(pay.date))}</span></span><b class="num">+${money(pay.amount)}</b></div>`]);
+  rows.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  const first = rows.length > 6 ? 5 : 6; // never hide a single row
+  return tr`<section class="card"><div><h2>Upcoming bills</h2><p class="small soft">Payments that repeat every month. Dates and amounts are estimates from the last ones.</p></div>
+    ${next.length ? tr`<div><p class="soft">${pay ? tr`Due before your salary` : tr`Due in the next 30 days`}</p><p class="left-over num">${money(add(before ?? next))}</p></div>
+    <div>${rows.slice(0, first).map((r) => r[1]).join('')}</div>${rows.length > first ? tr`<details><summary>Show ${rows.length - first} more</summary><div>${rows.slice(first).map((r) => r[1]).join('')}</div></details>` : ''}` : ''}
+    ${missed.length ? tr`<details><summary>Expected but not recorded: ${missed.length}</summary><div>${missed.map(row).join('')}</div><p class="small soft">They may be paid already. Import a new statement to check.</p></details>` : ''}</section>`;
+}
+function affordSheet() {
+  const f = S.check.forecast, cur = S.data.user.currency;
+  if (!f || f.late) return;
+  const whole = (c) => money(Math.round(c / 100) * 100, cur).replace(/[.,]00(?!\d)/, '');
+  let every = false;
+  openSheet(tr`<form>${head(tr`Can I afford it?`)}
+    <div class="seg"><button type="button" data-every="" aria-pressed="true">One time</button><button type="button" data-every="1" aria-pressed="false">Every month</button></div>
+    <label class="field">Price in ${esc(cur)}<input name="price" inputmode="decimal" autocomplete="off" maxlength="12"></label>
+    <div id="verdict" aria-live="polite"></div>
+    <p class="small soft">Worked out on this device from payments up to ${esc(f.upTo === today() ? tr`today` : dayName(f.upTo))}, your usual spending and bills. Money already in your bank account is not known here, so this is a guide.</p></form>`);
+  const form = $('form', sheet), out = $('#verdict', form);
+  const show = () => {
+    const price = Math.abs(toCents(form.elements.price.value));
+    if (!price) { out.innerHTML = ''; return; }
+    const r = afford(f, price, every), day = r.date && dayName(r.date);
+    const [title, text] = {
+      yes: () => [tr`Yes`, every ? tr`A normal month would still leave ${whole(r.left)}.` : tr`You would still have ${whole(r.left)} to spare until your salary on ${esc(dayName(f.date))}.`],
+      tight: () => [tr`Yes, but it is tight`, tr`Only ${whole(r.left)} would be left to spare until your salary on ${esc(dayName(f.date))}.`],
+      saving: () => [tr`Only by saving less`, every ? tr`It would take ${whole(r.use)} of the ${whole(r.save)} you usually put aside each month.` : tr`It would take ${whole(r.use)} of the ${whole(r.save)} you would usually put aside before your next salary.`],
+      wait: () => [tr`Not yet`, tr`Wait until about ${esc(day)}. By then you can pay for it and keep saving as usual.`],
+      no: () => [tr`Not at this pace`, every ? tr`You would need to spend ${whole(r.cut)} less each month.` : tr`To buy it in ${r.soon} months, spend ${whole(r.cut)} less each month.`],
+    }[r.answer]();
+    const why = r.answer === 'no' && f.month.left < 0 ? tr`<p class="small soft">A normal month is already ${whole(-f.month.left)} short before this.</p>` : '';
+    out.innerHTML = `<div class="card verdict"><p class="left-over">${title}</p><p>${text}</p>${why}</div>`;
+  };
+  form.elements.price.oninput = show;
+  form.onsubmit = (e) => { e.preventDefault(); show(); form.elements.price.blur(); };
+  form.querySelectorAll('[data-every]').forEach((b) => { b.onclick = () => { every = !!b.dataset.every; form.querySelectorAll('[data-every]').forEach((x) => x.setAttribute('aria-pressed', x === b)); show(); }; });
+  form.elements.price.focus();
+}
+/** Opens the payment behind an alert, which may be in another month than the one shown. */
+async function oddSheet(id) {
+  const x = S.check.unusual.find((u) => u.id === id);
+  const t = x && (await api('GET', 'transactions', null, `?month=${x.date.slice(0, 7)}`)).find((p) => p.id === id);
+  if (t) txSheet(t); else await refresh();
 }
 async function salarySheet() {
   const list = await api('GET', 'salary', null, `?today=${today()}`), cur = S.data.user.currency;
@@ -225,7 +293,7 @@ async function setLimit(h) {
   try { await api('PUT', 'categories', { id: c.id, name: storedName(c.name), emoji: c.emoji, goal: h.limit }); toast(tr`Limit set for ${c.name}`); } finally { await refresh(); }
 }
 const PLANS = () => tr`<div class="plans">
-  <section class="card"><h3>Free</h3><p><b>€0</b></p><ul><li>Spending, income, savings and limits</li><li>Revolut import, as often as you like</li><li>Salary forecast and spending check</li><li>10 AI requests a month</li></ul></section>
+  <section class="card"><h3>Free</h3><p><b>€0</b></p><ul><li>Spending, income, savings and limits</li><li>Revolut import, as often as you like</li><li>Salary forecast and spending check</li><li>Upcoming bills and unusual payments</li><li>10 AI requests a month</li></ul></section>
   <section class="card plus"><h3>✨ Plus</h3><p><b>€3.99 a month</b> or €29 a year</p><ul><li>Everything in Free</li><li>AI chat, up to 30 messages a day</li><li>AI advice and all five analyses every day</li><li>AI sorting for every import</li><li>Bill scanner, up to 15 a day</li></ul></section></div>`;
 function buyButtons() {
   if (S.data?.pay.subscribed) return '';
@@ -556,10 +624,26 @@ function more() {
       ${u.owner ? tr`<button class="btn quiet" id="addperson">Add person</button>` : tr`<p class="soft small">Only the owner can add or remove people.</p>`}
       ${S.data.visits.length ? tr`<p class="soft small">The administrator opened this account on: ${S.data.visits.map((d) => esc(shortDate(d))).join('; ')}.</p>` : ''}</section>
     <section class="card"><h2>Your plan</h2><p>${u.plan === 'plus' ? tr`✨ Plus${u.given ? (u.until ? tr` until ${esc(shortDate(u.until))}` : '') : u.paid ? tr`, paid until ${esc(shortDate(u.paid))}` : ''}` : tr`Free, with ${S.data.ai.left ?? 0} of ${S.data.ai.of ?? 0} AI requests left this month`}</p><button class="btn quiet" data-plans>Compare plans</button>${S.data.pay.subscribed && u.owner ? (S.data.pay.portal ? tr`<a class="btn quiet" href="${esc(S.data.pay.portal)}">Manage or cancel subscription</a><p class="small soft">Opens Stripe. Use the email address you paid with.</p>` : tr`<p class="small soft">To cancel, use the link in your Stripe receipt or ask the administrator.</p>`) : ''}</section>
+    <section class="card"><h2>💡 Feature requests</h2><p class="soft">Missing something? Send your idea and see what is planned.</p><button class="btn quiet" data-ideas>Open feature requests</button></section>
     <section class="card"><h2>Account</h2><p class="soft">Signed in as ${esc(u.username)}</p>
       ${u.acting ? '' : tr`<button class="btn quiet" id="pw">Change password</button>`}<button class="btn quiet" id="logout">Log out</button>
       <a class="link small" href="/privacy.html">Privacy</a>
       ${u.acting ? '' : `<button class="btn danger" id="del">${u.owner ? tr`Delete account` : removal()}</button>`}</section>`;
+}
+
+/* ---------- feature requests ---------- */
+const IDEA = { new: tr`Waiting for review`, approved: tr`Planned`, done: tr`Done`, declined: tr`Not planned` };
+async function openIdeas() { S.ideas = await api('GET', 'ideas'); S.tab = 'ideas'; render(); scrollTo(0, 0); }
+function ideas() {
+  const row = (x) => `<div class="group"><div class="row"><span class="grow wrap"><b>${esc(x.title)}</b><span class="small soft" style="display:block">${IDEA[x.status]} · ${esc(shortDate(x.date))}</span></span>${x.mine && x.status === 'new' && !S.data.user.acting ? tr`<button class="link small" data-dropidea="${x.id}">Remove</button>` : ''}</div>${x.detail ? `<p class="small wrap">${esc(x.detail)}</p>` : ''}</div>`;
+  const block = (title, list) => (list.length ? `<section class="card"><h2>${title}</h2><div>${list.map(row).join('')}</div></section>` : '');
+  const mine = S.ideas.filter((x) => x.mine), others = S.ideas.filter((x) => !x.mine);
+  return tr`<h1>Feature requests</h1>
+    ${S.data.user.acting ? '' : tr`<section class="card"><h2>Send an idea</h2><form id="idea"><label class="field">What should the app do?<input name="title" required maxlength="100" autocomplete="off"></label>
+      <label class="field">Why would it help? (optional)<textarea name="detail" rows="3" maxlength="1000"></textarea></label>
+      <p class="small soft">We read every idea. If it is approved, everyone can see its title, so please leave out personal details.</p>
+      <p class="error" role="alert"></p><button class="btn" type="submit">Send idea</button></form></section>`}
+    ${block(tr`Your ideas`, mine)}${block(tr`Planned`, others.filter((x) => x.status === 'approved'))}${block(tr`Done`, others.filter((x) => x.status === 'done'))}`;
 }
 
 /* ---------- Revolut import ---------- */
@@ -769,31 +853,32 @@ function passwordSheet(del) {
     ${del ? '' : tr`<label class="field">New password (at least 8 characters)<input type="password" name="next" required minlength="8" autocomplete="new-password" data-strength="${esc(S.data.user.username)}"><span class="strength" aria-live="polite"></span></label>`}
     <p class="error" role="alert"></p><button class="btn" type="submit">${del ? (S.data.user.owner ? tr`Delete everything` : removal()) : tr`Change password`}</button></form>`);
   onSubmit($('form', sheet), async (f) => {
-    if (del) { const { more } = await api('DELETE', 'account', { password: f.current }); if (more) { location.reload(); return; } on.account = null; S.data = null; S.auth = 'signup'; sheet.close(); render(); toast(tr`Account deleted`); }
+    if (del) { const { more } = await api('DELETE', 'account', { password: f.current }); if (more) { location.reload(); return; } on.account = null; S.data = null; S.auth = null; sheet.close(); render(); toast(tr`Account deleted`); }
     else { await api('PUT', 'password', f); sheet.close(); toast(tr`Password changed. Other devices were logged out.`); }
   });
 }
 
 /* ---------- landing ---------- */
+const HASH = { '#login': 'login', '#signup': 'signup', '#home': null };
+/** New visitors see the home page. People who logged in here before go straight to the form. */
 function renderLanding() {
+  if (!S.auth) { app.innerHTML = homePage(); return; }
   const up = S.auth === 'signup';
-  app.innerHTML = tr`<main class="landing"><div class="brand"><img src="/icon-192.png" alt="">Moneytrail<div class="seg langs" role="group" aria-label="Language">${langButtons()}</div></div>
-    <div class="split"><div class="pitch"><h1>See where your money goes</h1>
-      <p class="soft">Note what you spend in a few seconds, or bring in your Revolut statement and let it sort itself.</p>
-      <ul><li style="--c:var(--out)">Your own categories, with monthly limits</li><li style="--c:var(--in)">Income and what is left over each month</li><li style="--c:var(--save)">Savings goals you can watch fill up</li></ul></div>
-    <section class="card"><div class="seg" role="group" aria-label="Account"><button data-auth="signup" aria-pressed="${up}">Create account</button><button data-auth="login" aria-pressed="${!up}">Log in</button></div>
+  app.innerHTML = tr`<main class="landing enter">${brandBar('')}
+    <section class="card"><h1>${up ? tr`Create account` : tr`Log in`}</h1>
       <form><label class="field">${up ? tr`Choose a username` : tr`Username`}<input name="username" required autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="username"></label>
       <label class="field">Password${up ? tr` (at least 8 characters)` : ''}<input name="password" type="password" required ${up ? 'minlength="8" data-strength=""' : ''} autocomplete="${up ? 'new-password' : 'current-password'}"><span class="strength" aria-live="polite"></span></label>
       ${up ? tr`<label class="field">Main currency<select name="currency">${CURRENCIES.map((c) => `<option>${c}</option>`).join('')}</select></label>` : ''}
       <p class="error" role="alert"></p><button class="btn" type="submit">${up ? tr`Create account` : tr`Log in`}</button>
-      ${up ? tr`<p class="small soft">Keep your password safe. There is no email reset yet.</p>` : ''}</form></section></div>
-    <h2>Plans</h2>${PLANS()}<p class="small soft">You start with Free. Plus is optional. <a href="/privacy.html">Privacy</a></p></main>`;
-  app.querySelectorAll('[data-auth]').forEach((b) => { b.onclick = () => { S.auth = b.dataset.auth; renderLanding(); }; });
+      ${up ? tr`<p class="small soft">Keep your password safe. There is no email reset yet.</p><p class="small soft">You start with Free. Plus is optional.</p>` : ''}</form></section>
+    <p>${up ? tr`Already have an account? <a href="#login">Log in</a>` : tr`New here? <a href="#signup">Create account</a>`}</p>
+    <p class="small"><a href="#home">What Moneytrail does</a> · <a href="/privacy.html">Privacy</a></p></main>`;
   onSubmit($('form', app), async (f) => {
     on.account = null;
     await api('POST', S.auth, f);
     localStorage.setItem('known', '1');
-    Object.assign(S, { tab: 'overview', month: today().slice(0, 7), filter: null, find: null, all: null, review: null, chat: [], analyses: {} });
+    if (location.hash in HASH) history.replaceState(null, '', '/');
+    Object.assign(S, { tab: 'overview', month: today().slice(0, 7), filter: null, find: null, all: null, review: null, chat: [], analyses: {}, ideas: null });
     await refresh();
   });
 }
@@ -827,6 +912,14 @@ app.addEventListener('click', (e) => {
   else if (d.analysis) attempt(() => analysisSheet(d.analysis));
   else if (d.advice) attempt(() => adviceSheet(d.advice));
   else if ('salary' in d) attempt(salarySheet);
+  else if ('afford' in d) affordSheet();
+  else if ('ideas' in d) attempt(openIdeas);
+  else if (d.dropidea) { b.disabled = true; attempt(async () => { try { await api('DELETE', 'ideas', { id: d.dropidea }); } finally { await openIdeas(); } }); }
+  else if (d.odd) attempt(() => oddSheet(d.odd));
+  else if (d.fine) {
+    b.disabled = true;
+    attempt(async () => { try { await api('PUT', 'unusual', { id: d.fine }); } finally { await refresh(); } });
+  }
   else if (d.review) attempt(() => reviewSheet(S.check.fixes[+d.review]));
   else if (d.fix) {
     const f = S.check.fixes[+d.fix];
@@ -861,6 +954,7 @@ app.addEventListener('click', (e) => {
 });
 const wire = {
   activity() { if (S.find) wireFind(); },
+  ideas() { if ($('#idea')) onSubmit($('#idea'), async (f) => { await api('POST', 'ideas', { title: f.title, detail: f.detail }); await openIdeas(); toast(tr`Thank you! Your idea was sent.`); }); },
   chat: wireChat,
   importer() {
     const file = $('#file');
@@ -898,7 +992,11 @@ if (!localStorage.getItem('notice')) {
   box.hidden = false;
   $('button', box).onclick = () => { localStorage.setItem('notice', '1'); box.remove(); };
 }
-if (localStorage.getItem('known')) S.auth = 'login';
+S.auth = location.hash in HASH ? HASH[location.hash] : localStorage.getItem('known') ? 'login' : null;
+addEventListener('hashchange', () => {
+  if (S.data || !(location.hash in HASH) && location.hash) return;
+  S.auth = HASH[location.hash] ?? null; renderLanding(); scrollTo(0, 0);
+});
 refresh().then(() => { if (new URLSearchParams(location.search).has('paid')) { history.replaceState(null, '', '/'); toast(S.data.user.paid ? tr`Thank you! Plus is on.` : tr`Thank you! Plus switches on in a minute or so.`); if (!S.data.user.paid) setTimeout(() => attempt(refresh), 20000); }
   if (location.hash === '#add') { history.replaceState(null, '', '/'); txSheet(null); } })
   .catch((e) => { if (e.status !== 401) app.innerHTML = tr`<p class="loading">${esc(T(e.message))}<br><button class="link">Try again</button></p>`, $('button', app).onclick = () => location.reload(); });

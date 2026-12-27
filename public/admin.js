@@ -5,23 +5,23 @@ import { lastMonths, monthlyIncome, received } from './crm.js';
 import { $, CURRENCIES, addPersonSheet, api, attempt, esc, head, iso, langButtons, monthName, nameField, on, onSubmit, openSheet, ownPassword, passwordField, personSheet, saveCsv, sheet, shortDate, sum, toast, today } from './ui.js';
 
 const app = $('#app');
-const S = { accounts: null, usage: [], ai: null, stripe: null, crm: null, stage: 'all', find: '', show: 'all', sort: 'name', down: false };
+const S = { accounts: null, usage: [], ai: null, stripe: null, crm: null, requests: [], stage: 'all', find: '', show: 'all', sort: 'name', down: false };
 const month = () => new Date().toISOString().slice(0, 7);
 
 async function load() {
-  const [accounts, usage, ai, stripe, crm] = await Promise.all(['accounts', 'usage', 'ai-daily', 'pay-pages', 'crm'].map((r) => api('GET', r)));
-  Object.assign(S, { accounts, usage, ai, stripe, crm });
+  const [accounts, usage, ai, stripe, crm, requests] = await Promise.all(['accounts', 'usage', 'ai-daily', 'pay-pages', 'crm', 'requests'].map((r) => api('GET', r)));
+  Object.assign(S, { accounts, usage, ai, stripe, crm, requests });
   render();
 }
 
 /* ---------- frame ---------- */
-const VIEWS = { tenants, crm, ai: aiUse, payments };
+const VIEWS = { tenants, crm, ai: aiUse, payments, requests };
 const view = () => (Object.hasOwn(VIEWS, location.hash.slice(1)) ? location.hash.slice(1) : 'tenants');
 const brand = (rest) => tr`<header class="admin-top"><div class="brand"><img src="/icon-192.png" alt="">Moneytrail <span class="soft">Admin</span></div>${rest}</header>`;
 function render() {
   if (!S.accounts) return;
   const now = view(), link = (id, label) => `<a href="#${id}" ${now === id ? 'aria-current="page"' : ''}>${label}</a>`;
-  app.innerHTML = tr`<main class="admin">${brand(tr`<nav class="admin-nav" aria-label="Admin">${link('tenants', tr`Tenants`)}${link('crm', tr`CRM`)}${link('ai', tr`AI`)}${link('payments', tr`Payments`)}</nav><a class="link small" href="/">Back to the app</a>`)}
+  app.innerHTML = tr`<main class="admin">${brand(tr`<nav class="admin-nav" aria-label="Admin">${link('tenants', tr`Tenants`)}${link('crm', tr`CRM`)}${link('ai', tr`AI`)}${link('payments', tr`Payments`)}${link('requests', S.requests.some((x) => x.status === 'new') ? tr`Requests (${S.requests.filter((x) => x.status === 'new').length})` : tr`Requests`)}</nav><a class="link small" href="/">Back to the app</a>`)}
     ${VIEWS[now]()}
     <footer class="row small soft"><div class="seg langs" role="group" aria-label="Language">${langButtons()}</div><span class="grow"></span><button class="link" id="logout">Log out</button></footer></main>`;
   wire[now]?.();
@@ -42,6 +42,20 @@ function refused(message, again) {
   if (again) $('#again').onclick = start; else $('#other').onclick = logOut;
 }
 on.loggedOut = logIn;
+
+/* ---------- feature requests ---------- */
+function requests() {
+  const step = { new: [['approved', tr`Approve`], ['declined', tr`Decline`]], approved: [['done', tr`Mark as done`], ['new', tr`Back to review`]], done: [['new', tr`Back to review`]], declined: [['new', tr`Back to review`]] };
+  const block = (status, title) => {
+    const list = S.requests.filter((x) => x.status === status);
+    return !list.length ? '' : `<section class="card"><h2>${title}</h2><div>${list.map((x) => `<div class="group"><div class="wrap"><b>${esc(x.title)}</b><p class="small soft">${esc(x.username)} · ${esc(shortDate(x.date))}</p></div>${x.detail ? `<p class="small wrap">${esc(x.detail)}</p>` : ''}
+      <div class="row">${step[status].map(([to, label], i) => `<button class="btn ${i || status !== 'new' ? 'quiet' : ''}" data-request="${x.id}" data-to="${to}">${label}</button>`).join('')}</div></div>`).join('')}</div></section>`;
+  };
+  return tr`<div class="row"><h1 class="grow">Feature requests</h1>${S.requests.some((x) => x.status === 'approved') ? tr`<button class="btn quiet" id="copyideas">Copy approved list</button>` : ''}</div>
+    <p class="soft">Approve the ideas you want built. That only marks them as planned and shows the title to all users.</p>
+    ${S.requests.length ? '' : tr`<section class="card"><p class="soft">No requests yet. People send them under More in the app.</p></section>`}
+    ${block('new', tr`Waiting for review`)}${block('approved', tr`Approved, to be built`)}${block('done', tr`Done`)}${block('declined', tr`Declined`)}`;
+}
 
 /* ---------- tenants ---------- */
 const planLine = (a) => (a.admin ? tr`Admin, always Plus` : a.mode === 'free' ? tr`Free, set by hand` : a.given ? (a.until ? tr`Plus by hand until ${esc(shortDate(a.until))}` : tr`Plus by hand, no end date`)
@@ -368,6 +382,12 @@ const wire = {
     $('#find').oninput = (e) => { S.find = e.target.value; $('.tenant-list tbody').innerHTML = crmRows(); };
     if ($('#paycsv')) $('#paycsv').onclick = () => saveCsv('moneytrail-payments', [[tr`Date`, tr`Tenant`, tr`Amount`, tr`Currency`, tr`Paid until`, tr`Status`], ...S.crm.payments.map((p) => [p.date, payer(p), (p.amount / 100).toFixed(2), p.currency, p.until, payState(p)])]);
   },
+  requests() {
+    if ($('#copyideas')) $('#copyideas').onclick = () => attempt(async () => {
+      await navigator.clipboard.writeText(S.requests.filter((x) => x.status === 'approved').map((x) => `- ${x.title}${x.detail ? `: ${x.detail.replace(/\s+/g, ' ')}` : ''}`).join('\n'));
+      toast(tr`Copied`);
+    });
+  },
   payments() {
     onSubmit($('#stripeform'), async (f) => { await api('PUT', 'pay-pages', { month: f.month.trim() || null, year: f.year.trim() || null, portal: f.portal.trim() || null }); await load(); toast(tr`Saved`); });
     $('#copyhook').onclick = () => attempt(async () => { await navigator.clipboard.writeText(HOOK); toast(tr`Copied`); });
@@ -385,6 +405,9 @@ app.addEventListener('click', (e) => {
     // Names start at A; numbers and dates start with the highest or newest.
     S.down = S.sort === d.sort ? !S.down : !['name', 'plan'].includes(d.sort);
     S.sort = d.sort; render(); $(`[data-sort="${d.sort}"]`).focus();
+  } else if (d.request) {
+    b.disabled = true;
+    attempt(async () => { try { await api('PUT', 'requests', { id: d.request, status: d.to }); } finally { await load(); } });
   } else if ('aicap' in d) allCapSheet();
 });
 addEventListener('hashchange', () => { if (sheet.open) sheet.close(); S.find = ''; render(); scrollTo(0, 0); });
