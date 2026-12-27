@@ -158,3 +158,22 @@ input[type=file]:focus-visible + .filebtn { outline: 2px solid var(--save); outl
 dialog .check.line { margin: 0; padding: 8px 0; min-width: 0; }
 dialog .check .grow { flex: 1; min-width: 0; }
 .sheetfoot { display: grid; gap: 12px; } .sheetfoot .error:empty { display: none; }
+
+details { display: grid; gap: 12px; }
+summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+details > p { margin-top: 8px; }
+
+/* payments behind a recommendation */
+.k-rest { background: color-mix(in srgb, var(--soft) 45%, var(--bg)); }
+.advice { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); }
+.advice section { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
+.advice h3 { font-size: 1rem; }
+.months { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); text-align: center; }
+.months > div { display: grid; gap: 4px; color: var(--soft); }
+.months .on { color: var(--ink); font-weight: 600; }
+.months .cols i { width: 24px; }
+.months > div:not(.on) .cols i { opacity: .55; }
+.shop { display: grid; gap: 4px; grid-template-columns: minmax(0, 1fr); }
+.split2 { display: flex; gap: 2px; height: 10px; }
+.split2 i { min-width: 3px; } .split2 i:last-child { border-radius: 0 4px 4px 0; }
+.advice { padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); }

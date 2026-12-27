@@ -1,6 +1,7 @@
-import { parseCsv, parseXlsx, readStatement, suggest, storedAmount, toCents } from './revolut.js';
+import { parseCsv, parseXlsx, readStatement, suggest, storedAmount, toCents, merchantKey } from './revolut.js';
 import { LANG, LOCALE, setLang, tr, T, shownName, storedName } from './i18n.js';
 import { MAX_NAMES, canSend, looksLikePerson } from './names.js';
+import { analyse, categoryIn } from './advice.js';
 import { strength } from './password.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -115,7 +116,7 @@ function overview() {
       <p class="left-over num">${money(Math.abs(left))}</p></div>
       <div class="stats">${[['income', tr`In`, inn], ['expense', tr`Out`, out], ['saving', tr`Put aside`, saved]].map(([k, l, n]) =>
         `<div><span class="soft small"><i class="dot k-${k}"></i>${l}</span><b class="num clip">${money(n)}</b></div>`).join('')}</div></section>
-    ${checkup()}${tips()}${whereItWent(out)}${goals()}${trend()}`;
+    ${forecast()}${checkup()}${tips()}${whereItWent(out)}${goals()}${trend()}`;
 }
 function whereItWent(out) {
   const home = S.cur === S.data.user.currency;
@@ -132,6 +133,33 @@ function whereItWent(out) {
       <span class="small ${limit && r.sum > limit ? 'error' : 'soft'}">${note}</span></span></button>`;
   }).join('')}</div></section>`;
 }
+function forecast() {
+  const f = S.check.forecast, cur = S.data.user.currency, pick = tr`<button class="btn quiet" data-salary>Choose salary incomes</button>`;
+  if (S.cur !== cur || S.month !== today().slice(0, 7)) return '';
+  if (!f) return tr`<section class="card"><h2>Until your next salary</h2><p class="small soft">A forecast appears here once your salary is known. It is recognised after two months, or you can choose it now.</p>${pick}</section>`;
+  const whole = (c) => money(Math.round(c / 100) * 100, cur).replace(/[.,]00(?!\d)/, '');
+  if (f.late) return tr`<section class="card"><h2>Until your next salary</h2><p>About ${whole(f.amount)} was expected on ${esc(dayName(f.date))}.</p><p class="small soft">It is not recorded yet. Import a new Revolut statement to update the forecast.</p>${pick}</section>`;
+  const row = (label, n) => `<div class="row line"><span class="grow">${label}</span><b class="num">${n}</b></div>`;
+  return tr`<section class="card"><div><h2>Until your next salary</h2><p class="small soft">Expected ${esc(dayName(f.date))}, about ${whole(f.amount)}</p></div>
+    <div><p class="soft">${f.free < 0 ? tr`Likely to be short by` : tr`Free to spend`}</p><p class="left-over num ${f.free < 0 ? 'error' : ''}">${whole(Math.abs(f.free))}</p></div>
+    <p>${f.free < 0 ? tr`Keep to ${whole(f.canSpend)} a day to avoid it. You usually spend ${whole(f.perDay)}.` : tr`After your bills and usual spending of ${whole(f.perDay)} a day.`}</p>
+    <details><summary>How this is worked out</summary><div>${row(tr`Left from the last salary`, whole(f.now))}${f.extra.map((b) => row(esc(`${spell(b.merchant)}, ${dayName(b.date)}`), `+${whole(b.amount)}`)).join('')}${f.bills.map((b) => row(esc(`${spell(b.merchant)}, ${dayName(b.date)}`), `−${whole(b.amount)}`)).join('')}
+      ${row(tr`Usual spending, ${f.left} days`, `−${whole(f.daily)}`)}${f.saving ? row(tr`Usual savings`, `−${whole(f.saving)}`) : ''}</div>
+      <p class="small soft">A normal month: ${whole(f.month.income)} in, ${whole(f.month.spending)} spent, ${whole(f.month.saving)} saved, ${f.month.left < 0 ? tr`${whole(-f.month.left)} short` : tr`${whole(f.month.left)} left`}.</p>
+      <p class="small soft">Based on payments up to ${esc(f.upTo === today() ? tr`today` : dayName(f.upTo))}. Deposits, top-ups and transfers between you and yourself are left out. Your bank balance is not known here.${f.short ? tr` There is less than a month of data, so this is a rough guess.` : ''}</p></details>${pick}</section>`;
+}
+async function salarySheet() {
+  const list = await api('GET', 'salary', null, `?today=${today()}`), cur = S.data.user.currency;
+  if (!list.length) { toast(tr`No imported income yet. Import a Revolut statement first.`); return; }
+  openSheet(tr`<form>${head(tr`Salary incomes`)}<p class="soft small">Tick what you are paid every month. The forecast expects only these. Tick nothing to let the app decide.</p>
+    <div class="card list">${list.map((x, i) => `<label class="check line"><input type="checkbox" name="s${i}" ${x.on ? 'checked' : ''}><span class="grow"><span class="clip" style="display:block">${esc(spell(x.merchant))}</span>
+      <span class="small soft">${x.n === 1 ? tr`1 payment` : tr`${x.n} payments`} · ${esc(dayName(x.last))}</span></span><b class="num">${money(x.amount, cur)}</b></label>`).join('')}</div>
+    <div class="sheetfoot"><p class="error" role="alert"></p><button class="btn wide" type="submit">Save</button></div></form>`);
+  onSubmit($('form', sheet), async (v) => {
+    await api('PUT', 'salary', { merchants: list.filter((_, i) => v[`s${i}`]).map((x) => x.merchant) });
+    sheet.close(); await refresh(); toast(tr`Forecast updated`);
+  });
+}
 const spell = (m) => m.replace(/(^|\s)\p{L}/gu, (x) => x.toUpperCase());
 function checkup() {
   const { fixes, habits, month } = S.check, cur = S.data.user.currency;
@@ -140,11 +168,11 @@ function checkup() {
   const wrong = fixes.length ? tr`<section class="card"><div><h2>Are these totals right?</h2><p class="small soft">These may not be real income or spending. Tap one to see its payments. Your answer also applies to future imports.</p></div><div>${fixes.map((f, i) =>
     `<div class="group"><button class="row open" data-review="${i}"><span class="grow"><span class="clip" style="display:block">${esc(spell(f.merchant))}</span><span class="small soft">${f.n === 1 ? tr`1 payment` : tr`${f.n} payments`}, ${f.out ? tr`counted as spending` : tr`counted as income`}${f.cash ? tr`. You also add cash bills, so this money counts twice` : ''}</span></span><b class="num">${money(f.sum, cur)}</b><span class="soft" aria-hidden="true">›</span></button>
      <div class="two"><button class="btn quiet" data-fix="${i}" data-do="${f.action}">${f.cash ? tr`Don’t count` : f.action === 'own' ? tr`My own money` : tr`Count as savings`}</button><button class="btn quiet" data-fix="${i}" data-do="ok">${f.out ? tr`It’s spending` : tr`It’s income`}</button></div></div>`).join('')}</div></section>` : '';
-  const advice = habits.length ? tr`<section class="card"><div><h2>Where you could spend less</h2><p class="small soft">Worked out in the app from ${esc(monthName(month))}.</p></div><div>${habits.map((h, i) => {
+  const advice = habits.length ? tr`<section class="card"><div><h2>Where you could spend less</h2><p class="small soft">Worked out in the app from ${esc(monthName(month))}. Tap one to see the payments.</p></div><div>${habits.map((h, i) => {
     const c = catOf(h.category_id);
     const change = h.before > 0 && h.sum > h.before * 1.5 ? tr` Up from ${whole(h.before)} the month before.` : '';
     const top = h.top && h.top.sum > h.sum * 0.25 ? tr` Mostly ${esc(spell(h.top.merchant))}: ${whole(h.top.sum)} in ${h.top.n} payments.` : '';
-    return tr`<div class="group"><div class="row"><span class="grow clip">${esc(c.emoji)} ${esc(c.name)}</span><b class="num">${whole(h.sum)}</b></div>
+    return tr`<div class="group"><button class="row open" data-advice="habit.${i}"><span class="grow clip">${esc(c.emoji)} ${esc(c.name)}</span><b class="num">${whole(h.sum)}</b><span class="soft" aria-hidden="true">›</span></button>
       <p class="small soft">${h.n} payments, about ${whole(h.sum / h.n)} each.${change}${top}</p>
       <button class="btn quiet" data-limit="${i}">Limit to ${whole(h.limit)} a month, save ${whole(h.sum - h.limit)}</button></div>`;
   }).join('')}</div></section>` : '';
@@ -182,6 +210,46 @@ async function reviewSheet(f) {
     if (all) sheet.close(); else await reviewSheet(f);
   });
 }
+/** Charts and payments behind one recommendation. */
+async function adviceSheet(ref) {
+  const [type, i] = ref.split('.'), cur = S.data.user.currency, habit = type === 'habit' && S.check.habits[+i], tip = type === 'tip' && S.data.ai.tips[+i];
+  if (!habit && !tip) return;
+  const spend = S.data.categories.filter((c) => c.kind === 'expense');
+  let id = habit ? habit.category_id : tip.category_id ?? categoryIn(`${tip.title} ${tip.why}`, spend.map((c) => ({ id: c.id, names: [c.name, storedName(c.name)] })));
+  if (id !== 'none' && !catOf(id)) id = null;
+  const from = habit ? S.check.month : S.data.ai.date.slice(0, 7);
+  const months = habit ? [shift(from, -1), from] : [shift(from, -2), shift(from, -1), from];
+  const month = habit || +S.data.ai.date.slice(8) >= 20 ? from : shift(from, -1);
+  const doubtful = new Set(habit ? S.check.fixes.filter((f) => f.out).map((f) => f.merchant) : []);
+  const rows = (await Promise.all(months.map((m) => api('GET', 'transactions', null, `?month=${m}`)))).flat()
+    .filter((t) => t.kind === 'expense' && !t.own && t.currency === cur && (!id || (t.category_id ?? 'none') === id) && !doubtful.has(merchantKey(t.note)));
+  const save = habit ? habit.sum - habit.limit : (tip.save ?? 0) * 100, a = analyse(rows, months, month, save);
+  const c = catOf(id), whole = (n) => money(Math.round(n / 100) * 100, cur).replace(/[.,]00(?!\d)/, ''), goal = save && a.total > save ? a.total - save : 0;
+  const top = Math.max(1, ...a.months.map((m) => m.sum)), widest = Math.max(1, ...a.shops.map((x) => x.sum));
+  const why = { large: () => tr`Large for this category`, often: (t) => tr`One of ${t.visits} visits`, biggest: () => tr`One of the largest` };
+  const line = (t) => `<button type="button" class="row line open" data-pay="${t.id}"><span class="grow"><span class="clip" style="display:block">${esc(t.note || tr`No name`)}</span>
+    <span class="small soft">${esc(dayName(t.date))}${t.reason ? ` · ${why[t.reason](t)}` : ''}</span></span><b class="num">${money(t.amount, cur)}</b></button>`;
+  const known = new Set(a.marked.map((t) => t.id)), others = a.all.filter((t) => !known.has(t.id));
+  openSheet(tr`<div class="advice">${head(tip ? tip.title : `${c.emoji} ${c.name}`)}
+    ${tip ? tr`<p>${esc(tip.why)}</p><p class="small soft">Payments in: ${esc(c ? `${c.emoji} ${c.name}` : id === 'none' ? tr`Uncategorised` : tr`all spending`)}</p>` : ''}
+    <section><h3>Spending by month</h3><div class="months" style="--n:${months.length}">${a.months.map((m) => `<div class="${m.month === month ? 'on' : ''}"><b class="num small">${whole(m.sum)}</b><span class="cols"><i class="k-expense" style="height:${Math.max(0, m.sum / top * 100)}%"></i></span><span class="small">${esc(monthName(m.month, { month: 'short' }))}</span></div>`).join('')}</div>
+      ${goal ? tr`<p class="small soft">Saving ${whole(save)} would bring ${esc(monthName(month, { month: 'long' }))} down to ${whole(goal)}.</p>` : ''}</section>
+    ${a.shops.length ? tr`<section><h3>Where it went in ${esc(monthName(month, { month: 'long' }))}</h3><p class="small soft"><i class="dot k-expense"></i>Worth a look <i class="dot k-rest" style="margin-left:12px"></i>The rest</p>
+      ${a.shops.map((x) => `<div class="shop"><span class="row"><span class="grow clip small">${x.shop ? esc(spell(x.shop)) : tr`Other places`} <span class="soft">×${x.n}</span></span><b class="num small">${whole(x.sum)}</b></span>
+        <span class="split2" style="width:${Math.max(2, x.sum / widest * 100)}%">${x.marked > 0 ? `<i class="k-expense" style="flex:${x.marked}"></i>` : ''}${x.sum - x.marked > 0 ? `<i class="k-rest" style="flex:${x.sum - x.marked}"></i>` : ''}</span></div>`).join('')}</section>` : ''}
+    ${a.marked.length ? tr`<section><h3>Worth a look: ${whole(a.sum)}</h3><p class="small soft">The app marked these because they are large or frequent. Only you know which you could skip. Tap one to change its category.</p><div>${a.marked.map(line).join('')}</div></section>` : ''}
+    ${others.length ? tr`<details><summary>Other payments analysed: ${others.length}</summary><div>${others.map(line).join('')}</div></details>` : ''}
+    ${a.all.length ? '' : tr`<p class="soft">No payments found for this advice any more.</p>`}
+    ${habit ? tr`<div class="sheetfoot"><button type="button" class="btn wide" data-setlimit>Limit to ${whole(habit.limit)} a month, save ${whole(save)}</button></div>` : ''}</div>`);
+  sheet.scrollTop = 0;
+  sheet.querySelectorAll('[data-pay]').forEach((b) => { b.onclick = () => { txSheet(rows.find((t) => t.id === b.dataset.pay)); sheet.scrollTop = 0; }; });
+  const set = $('[data-setlimit]', sheet);
+  if (set) set.onclick = () => { set.disabled = true; attempt(async () => { try { await setLimit(habit); sheet.close(); } finally { set.disabled = false; } }); };
+}
+async function setLimit(h) {
+  const c = catOf(h.category_id);
+  try { await api('PUT', 'categories', { id: c.id, name: storedName(c.name), emoji: c.emoji, goal: h.limit }); toast(tr`Limit set for ${c.name}`); } finally { await refresh(); }
+}
 const looseCount = () => S.data.totals.reduce((n, t) => n + (t.kind === 'expense' && !t.category_id ? t.n : 0), 0);
 function tips() {
   const { available, on, tips: list, date } = S.data.ai;
@@ -189,8 +257,8 @@ function tips() {
   const loose = looseCount();
   return tr`<section class="card"><h2>AI helper</h2>
     <button class="btn" data-tab="chat">Ask: can I afford it?</button>
-    ${list ? tr`<div>${list.map((t) => `<div class="row line"><span class="grow"><b>${esc(t.title)}</b><br><span class="small soft">${esc(t.why)}</span></span>${t.save ? tr`<span class="num small">about ${money(t.save * 100, S.data.user.currency).replace(/[.,]00(?!\d)/, '')}/mo</span>` : ''}</div>`).join('')}</div>
-    <p class="small soft">AI estimates from ${esc(date === today() ? tr`today` : dayName(date))}. They can be wrong.</p>` : ''}
+    ${list ? tr`<div>${list.map((t, i) => `<button class="row line open" data-advice="tip.${i}"><span class="grow"><b>${esc(t.title)}</b><br><span class="small soft">${esc(t.why)}</span></span>${t.save ? tr`<span class="num small">about ${money(t.save * 100, S.data.user.currency).replace(/[.,]00(?!\d)/, '')}/mo</span>` : ''}<span class="soft" aria-hidden="true">›</span></button>`).join('')}</div>
+    <p class="small soft">AI estimates from ${esc(date === today() ? tr`today` : dayName(date))}. They can be wrong. Tap one to see the payments.</p>` : ''}
     ${loose ? tr`<button class="btn quiet" data-ai="sort">Sort ${loose} uncategorised</button>` : ''}
     <button class="btn quiet" data-ai="get">${list ? tr`Update my advice` : tr`Get AI advice`}</button>
     ${on ? tr`<button class="link small soft" data-ai="off">Turn off advice and delete it</button>`
@@ -199,7 +267,7 @@ function tips() {
 /* ---------- chat ---------- */
 function chat() {
   const intro = tr`<section class="card"><p>Ask things like “Can I afford a €600 holiday?” or tell me “I spent 12 on lunch yesterday”.</p>
-    <p class="small soft">Sends your question and monthly totals per category to DeepSeek, an AI company in China. Please don’t type names or account numbers. The chat is not saved.</p>
+    <p class="small soft">Sends your question, monthly totals per category and your forecast (salary date and amount, expected spending) to DeepSeek, an AI company in China. Please don’t type names or account numbers. The chat is not saved.</p>
     ${S.data.ai.on ? '' : tr`<button class="btn" id="chaton">Turn on AI chat</button>`}</section>`;
   const open = S.check.fixes.length;
   return tr`<h1>Ask about your money</h1>${intro}
@@ -668,7 +736,9 @@ app.addEventListener('click', (e) => {
       try { await api('POST', 'transactions', { ...a, currency: S.data.user.currency }); a.done = true; await refresh(); toast(tr`Saved`); }
       finally { b.disabled = !!a.done; }
     });
-  } else if (d.review) attempt(() => reviewSheet(S.check.fixes[+d.review]));
+  } else if (d.advice) attempt(() => adviceSheet(d.advice));
+  else if ('salary' in d) attempt(salarySheet);
+  else if (d.review) attempt(() => reviewSheet(S.check.fixes[+d.review]));
   else if (d.fix) {
     const f = S.check.fixes[+d.fix];
     b.disabled = true;
@@ -679,9 +749,8 @@ app.addEventListener('click', (e) => {
       } finally { await refresh(); }
     });
   } else if (d.limit) {
-    const h = S.check.habits[+d.limit], c = catOf(h.category_id);
     b.disabled = true;
-    attempt(async () => { try { await api('PUT', 'categories', { id: c.id, name: storedName(c.name), emoji: c.emoji, goal: h.limit }); toast(tr`Limit set for ${c.name}`); } finally { await refresh(); } });
+    attempt(() => setLimit(S.check.habits[+d.limit]));
   }
   else if (d.user) userSheet(S.users.find((u) => u.id === d.user));
   else if (d.save) txSheet(null, { kind: 'saving', category_id: d.save });

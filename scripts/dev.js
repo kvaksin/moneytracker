@@ -17,7 +17,7 @@ const handle = createApp(q, {
   // Canned reply: local development never spends tokens.
   ai: async (p) => p.image ? { tokens: 0, text: '{"total":18.4,"currency":"EUR","date":null,"shop":"Sample Bakery","category":"Groceries"}' }
     : p.system.includes('budget app') ? { tokens: 0, text: JSON.stringify({ reply: `Sample answer from the local server to: ${p.user}`, add: /spent/.test(p.user) ? [{ kind: 'expense', amount: 12.5, category: 'Eating out', note: 'Lunch' }] : [] }) }
-    : p.user.startsWith('Categories') ? { tokens: 0, text: '{"1":2,"2":1}' } : ({ tokens: 0, text: JSON.stringify({ tips: [{ title: 'Example: trim Groceries', why: 'Sample tip from the local server, not a real analysis.', save: 40 }] }) }),
+    : p.user.startsWith('Categories') ? { tokens: 0, text: '{"1":2,"2":1}' } : ({ tokens: 0, text: JSON.stringify({ tips: [{ title: 'Example: trim Groceries', why: 'Sample tip from the local server, not a real analysis.', category: 'Groceries', save: 40 }] }) }),
 });
 const port = process.env.PORT ?? 4310;
 http.createServer(async (req, res) => {

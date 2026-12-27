@@ -80,3 +80,5 @@ create table if not exists attempts (
   at timestamptz not null default now()
 );
 create index if not exists attempts_key on attempts (key, at);
+-- Incomes the user picked as salary for the forecast. Null means the app decides.
+alter table users add column if not exists salary text[];

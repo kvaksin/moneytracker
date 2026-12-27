@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { localDb } from '../lib/testdb.js';
 import { createApp } from '../lib/app.js';
-import { buildPrompt, readTips } from '../lib/insights.js';
+import { monthFacts, buildPrompt, readTips } from '../lib/insights.js';
 import { canSend, looksLikePerson } from '../public/names.js';
 import { sortPrompt, readSort } from '../lib/sorting.js';
 import { findFixes, findHabits, checkMonth, monthBefore } from '../lib/checkup.js';
@@ -13,6 +13,8 @@ import { strength } from '../public/password.js';
 import { RU } from '../public/ru.js';
 import { eachPhrase, withHoles, storedName } from '../public/i18n.js';
 import { templates } from './templates.js';
+import { forecast } from '../lib/forecast.js';
+import { analyse, categoryIn } from '../public/advice.js';
 import { deepseek } from '../lib/deepseek.js';
 import { parseCsv, readStatement, suggest, toCents, storedAmount } from '../public/revolut.js';
 
@@ -151,7 +153,7 @@ test('AI prompt is small and holds no personal data', () => {
   const cats = [{ id: 'secret-id', kind: 'expense', name: 'Groceries' }, { id: 'b', kind: 'expense', name: 'Loan to John Smith' }, { id: 'c', kind: 'saving', name: 'Anna wedding' }];
   const totals = [...cats, { id: null, kind: 'expense' }].map((c) => ({ month: '2026-11', currency: 'EUR', kind: c.kind, category_id: c.id, sum: 123456, n: 2, note: 'John', username: 'kv' }));
   const { user } = buildPrompt(cats, totals, 'EUR', '2026-12-27');
-  assert.equal(user, 'EUR, day 27 of last month\nSAVED: 0 1235 0\nGroceries: 0 1235 0\nCustom expense 1: 0 1235 0\nUncategorised: 0 1235 0');
+  assert.equal(user, 'EUR. Months: 2026-10 no data, 2026-11 complete, 2026-12 no data\nSAVED: 0 1235 0\nGroceries: 0 1235 0\nCustom expense 1: 0 1235 0\nUncategorised: 0 1235 0');
   assert.match(buildPrompt(cats, [{ ...totals[0], month: '2026-12', n: 39 }], 'EUR', '2026-12-27').user, /Groceries: 0 0 1235 x39$/);
   assert.equal(buildPrompt(cats, [], 'EUR', '2026-12-27'), null);
   const many = Array.from({ length: 60 }, (_, i) => ({ id: `${i}`, kind: 'expense', name: `Private ${i}` }));
@@ -159,7 +161,7 @@ test('AI prompt is small and holds no personal data', () => {
   assert.ok(big.user.length + big.system.length < 1500);
   assert.doesNotMatch(big.user, /Private/);
   const tips = readTips('{"tips":[{"title":"Cut Custom expense 1","why":"x","save":50},{"title":"","save":1},{"title":"b","save":"9"}]}', cats);
-  assert.deepEqual(tips, [{ title: 'Cut Loan to John Smith', why: 'x', save: 50 }, { title: 'b', why: '', save: null }]);
+  assert.deepEqual(tips, [{ title: 'Cut Loan to John Smith', why: 'x', category_id: null, save: 50 }, { title: 'b', why: '', category_id: null, save: null }]);
   for (const junk of ['', '   ', '[]', '{"tips":"x"}']) assert.equal(readTips(junk, cats), null);
 });
 
@@ -510,4 +512,99 @@ test('payments behind a question can be classified one by one', async () => {
   assert.deepEqual(await fixes(), []);
   await a('POST', 'import', { batch: randomUUID(), rows: [{ ...rows[0], key: 'later' }] });
   assert.deepEqual(await fixes(), []);
+});
+
+test('AI gets worked-out leftovers and is told which months are incomplete', () => {
+  const row = (month, kind, sum, n) => ({ month, currency: 'EUR', kind, category_id: null, sum, n });
+  const totals = [row('2026-10', 'income', 46300, 1), row('2026-10', 'expense', 44800, 17), row('2026-10', 'saving', 900, 80),
+    row('2026-11', 'income', 500000, 10), row('2026-11', 'expense', 340000, 100), row('2026-11', 'saving', 20000, 80),
+    row('2026-12', 'income', 600000, 10), row('2026-12', 'expense', 450000, 200), { ...row('2026-11', 'income', 999900, 1), currency: 'USD' }];
+  const f = monthFacts(totals, 'EUR', '2026-12-27');
+  assert.deepEqual(f.months.map((m) => [m.left, m.state]), [[600, 'incomplete'], [140000, 'complete'], [150000, 'up to day 27']]);
+  assert.equal(f.usual, 140000);
+  assert.equal(monthFacts(totals, 'EUR', '2026-12-31').usual, 145000);
+  assert.equal(monthFacts(totals.slice(0, 3), 'EUR', '2026-10-20').usual, null);
+  const { system } = chatPrompt({ message: 'x', username: 'abc', categories: [], totals, currency: 'EUR', today: '2026-12-27' });
+  assert.match(system, /Usually left per month: 1400, from 1 complete month\n/);
+  assert.match(system, /2026-10 6 \(incomplete\)/);
+});
+
+test('forecast: salary day, bills and spending until then', () => {
+  const rows = [];
+  const add = (date, kind, merchant, eur) => rows.push({ date, kind, merchant, amount: eur * 100 });
+  add('2026-11-26', 'income', 'payment from employer', 4800); add('2026-12-24', 'income', 'payment from employer', 5800);
+  add('2026-11-26', 'expense', 'to landlord', 1700); add('2026-12-24', 'expense', 'to landlord', 1700);
+  add('2026-11-10', 'expense', 'power co', 90); add('2026-12-10', 'expense', 'power co', 95);
+  for (let d = Date.UTC(2026, 10, 1); d <= Date.UTC(2026, 11, 27); d += 864e5) add(new Date(d).toISOString().slice(0, 10), 'expense', 'market', 50);
+  add('2026-12-26', 'income', 'top-up by', 900); add('2026-12-26', 'income', 'transfer from ann lee', 700); add('2026-12-26', 'expense', 'to ann lee', 300);
+  const sorted = () => [...rows].sort((a, b) => (a.date < b.date ? -1 : 1));
+  const f = forecast(sorted(), ['to ann lee & bob ray', 'transfer from ann lee'], '2026-12-27');
+  assert.equal(f.date, '2027-01-25');
+  assert.equal(f.amount, 480000);
+  assert.deepEqual(f.bills.map((b) => [b.merchant, b.date, b.amount]), [['power co', '2027-01-10', 9500]]); // rent goes out after the next salary
+  assert.equal(f.now, 580000 - 170000 - 4 * 5000); // own transfers and top-ups change nothing
+  assert.deepEqual([f.left, f.perDay, f.daily], [28, 5000, 140000]);
+  assert.equal(f.free, 390000 - 9500 - 140000);
+  assert.equal(f.month.left, 480000 - 152000 - 179500);
+  assert.equal(forecast(sorted().filter((r) => r.date < '2026-12-20'), [], '2026-12-19'), null); // one salary is not a pattern
+});
+
+test('forecast: month ends, weekends, late salary, no salary', () => {
+  const pays = (...dates) => dates.map((date) => ({ date, kind: 'income', merchant: 'payment from employer', amount: 300000 }));
+  assert.equal(forecast(pays('2026-08-31', '2026-10-01', '2026-10-30'), [], '2026-11-05').date, '2026-11-30');
+  assert.equal(forecast(pays('2026-11-28', '2026-12-28'), [], '2026-12-30').date, '2027-01-28');
+  assert.equal(forecast(pays('2026-12-30', '2027-01-30'), [], '2027-02-02').date, '2027-02-26'); // 28 Feb is a Sunday
+  const late = [...pays('2026-10-26', '2026-11-26'), { date: '2026-12-29', kind: 'expense', merchant: 'market', amount: 100 }];
+  assert.equal(forecast(late, [], '2026-12-29').late, true);
+  assert.equal(forecast(pays('2026-12-24'), [], '2026-12-27'), null);
+  assert.equal(forecast([], [], '2026-12-27'), null);
+});
+
+test('chat gets the forecast without names', () => {
+  const ahead = { date: '2027-01-25', amount: 480000, left: 28, now: 390000, bills: [{ merchant: 'secret landlord', amount: 9500, date: '2027-01-10' }], billsDue: 9500, extraSum: 0, daily: 140000, saving: 0, free: 240500, perDay: 5000, canSpend: 13500, month: { income: 480000, spending: 331500, saving: 0, left: 148500 } };
+  const { system } = chatPrompt({ message: 'x', username: 'abc', categories: [], totals: [], currency: 'EUR', today: '2026-12-27', ahead });
+  assert.match(system, /next salary about 4800 on 2027-01-25/);
+  assert.match(system, /Free until next salary: 2405\./);
+  assert.doesNotMatch(system, /secret|landlord/);
+});
+
+test('the user picks which incomes are salary', async () => {
+  const p = client('80'), x = client('81');
+  await p('POST', 'signup', { username: 'rita', password: pw }); await x('POST', 'signup', { username: 'sven', password: pw });
+  const row = (date, kind, note, eur) => ({ date, kind, note, merchant: note, amount: eur * 100, currency: 'EUR', key: `${date}${note}` });
+  await p('POST', 'import', { batch: randomUUID(), rows: [row('2026-11-26', 'income', 'employer', 4000), row('2026-12-24', 'income', 'employer', 4500), row('2026-12-10', 'income', 'side job', 600), row('2026-12-05', 'income', 'gift', 50), row('2026-12-26', 'expense', 'market', 42)] });
+  const ahead = async () => (await p('GET', 'checkup', null, 'today=2026-12-27')).body.forecast;
+  const list = async () => (await p('GET', 'salary', null, 'today=2026-12-27')).body.filter((i) => i.on).map((i) => i.merchant);
+  assert.deepEqual([(await ahead()).amount, await list()], [400000, ['employer']]);
+  await p('PUT', 'salary', { merchants: ['employer', 'side job', 'not mine'] });
+  let f = await ahead();
+  assert.deepEqual(f.extra, [{ merchant: 'side job', amount: 60000, date: '2027-01-08' }]); // the 10th is a Sunday
+  assert.equal(f.month.income, 460000);
+  assert.deepEqual(await list(), ['employer', 'side job']);
+  await p('PUT', 'salary', { merchants: ['side job'] });
+  f = await ahead();
+  assert.deepEqual([f.amount, f.date, f.extra], [60000, '2027-01-08', []]);
+  await p('PUT', 'salary', { merchants: [] });
+  assert.equal((await ahead()).amount, 400000);
+  assert.equal((await x('PUT', 'salary', { merchants: ['employer'] })).body.n, 0);
+  assert.deepEqual((await x('GET', 'salary', null, 'today=2026-12-27')).body, []);
+});
+
+test('payments behind a recommendation', () => {
+  let id = 0;
+  const t = (date, note, eur) => ({ id: String(++id), date, note, amount: eur * 100 });
+  const rows = [t('2026-11-26', 'Landlord', 900), t('2026-12-24', 'Landlord', 900), t('2026-12-02', 'Shoe Shop', 120), t('2026-11-03', 'Kiosk', 5),
+    ...[1, 2, 3, 4, 5].map((d) => t(`2026-12-1${d}`, 'Kiosk', 10 + d)), t('2026-12-20', 'Bakery', 8), t('2026-12-21', 'Shoe Shop', -20)];
+  const a = analyse(rows, ['2026-11', '2026-12'], '2026-12', 14000);
+  assert.deepEqual(a.marked.map((m) => [m.note, m.amount, m.reason]), [['Shoe Shop', 12000, 'large'], ['Kiosk', 1500, 'often'], ['Kiosk', 1400, 'often']]); // rent is a bill; stops once the target is reached
+  assert.deepEqual(a.months.map((m) => m.sum), [90500, 90000 + 10000 + 6500 + 800]);
+  assert.deepEqual(a.shops.find((s) => s.shop === 'kiosk'), { shop: 'kiosk', n: 5, sum: 6500, marked: 2900 });
+  assert.equal(a.shops.reduce((n, s) => n + s.sum, 0), a.total);
+  assert.deepEqual(analyse([], ['2026-12'], '2026-12', 0).marked, []);
+  assert.deepEqual(analyse([t('2026-12-01', 'One', 9)], ['2026-12'], '2026-12', 0).marked.map((m) => m.reason), ['biggest']);
+  const cats = [{ id: 'g', names: ['Продукты', 'Groceries'] }, { id: 'e', names: ['Eating out', 'Eating out'] }];
+  assert.equal(categoryIn('Меньше тратьте: Продукты', cats), 'g');
+  assert.equal(categoryIn('Spend less', cats), null);
+  const tips = readTips('{"tips":[{"title":"a","why":"b","category":"Groceries","save":5},{"title":"c","category":"uncategorised"},{"title":"d","category":"Nope"}]}', [{ id: 'g', kind: 'expense', name: 'Groceries' }]);
+  assert.deepEqual(tips.map((x) => x.category_id), ['g', 'none', null]);
 });
