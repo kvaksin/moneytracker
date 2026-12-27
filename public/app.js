@@ -17,7 +17,9 @@ async function refresh() {
   const [data, tx, check, all] = await Promise.all([api('GET', 'bootstrap'), api('GET', 'transactions', null, `?month=${S.month}`), api('GET', 'checkup', null, `?today=${today()}`), S.find && api('GET', 'transactions', null, '?month=all')]);
   if (!S.data) S.cur = data.user.currency;
   for (const c of data.categories) c.name = shownName(c.name);
+  on.account = data.user.id;
   S.data = data; S.tx = tx; S.check = check; if (all) S.all = all;
+  if (data.choose) return chooseTenant();
   render();
 }
 on.loggedOut = () => { S.data = null; if (sheet.open) sheet.close(); render(); };
@@ -31,6 +33,15 @@ async function setMonth(m) {
   if (mine === monthRequest) { S.tx = tx; render(); }
 }
 
+/* Shown after logging in when the login can use several accounts, and from the switch button. */
+const tenantButtons = () => S.data.tenants.map((t) => `<button class="tx row" data-tenant="${t.id}"><span class="grow clip">${esc(t.name)}</span>${!S.data.choose && t.id === S.data.user.id ? tr`<span class="small soft">Open now</span>` : ''}<span class="soft" aria-hidden="true">›</span></button>`).join('') + (S.data.user.admin ? tr`<a class="tx row" href="/admin"><span class="grow">🛠 Admin page</span><span class="soft" aria-hidden="true">›</span></a>` : '');
+function chooseTenant() {
+  app.innerHTML = tr`<main class="landing choose"><section class="card list"><h2>Where do you want to go?</h2><p class="soft small">You can switch later at the top of the overview or under More.</p>${tenantButtons()}</section><button class="link" id="chooseout">Log out</button></main>`;
+  $('#chooseout').onclick = logOut;
+}
+const logOut = () => attempt(async () => { await api('POST', 'logout', {}); on.account = null; S.data = null; S.auth = 'login'; render(); });
+const several = () => S.data.tenants.length > 1 && !S.data.user.acting;
+const canSwitch = () => several() || S.data.user.admin && !S.data.user.acting;
 const cats = (kind) => {
   const used = {};
   for (const t of S.data.totals) used[t.category_id] = (used[t.category_id] ?? 0) + t.n;
@@ -50,7 +61,7 @@ const svg = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>
 function render() {
   if (!S.data) return renderLanding();
   const tab = (id, label) => `<button data-tab="${id}" ${S.tab === id ? 'aria-current="page"' : ''}>${svg(id)}${label}</button>`;
-  app.innerHTML = tr`<main>${{ overview, activity, categories, more, importer, chat }[S.tab]()}</main>
+  app.innerHTML = tr`${S.data.user.acting ? tr`<div class="acting" role="status"><span class="grow">You are in the account of <b>${esc(S.data.user.account)}</b> as administrator.</span><button class="btn" data-leave>Back to admin</button></div>` : ''}<main>${{ overview, activity, categories, more, importer, chat }[S.tab]()}</main>
     <nav class="bar"><div>${tab('overview', tr`Overview`)}${tab('activity', tr`Activity`)}
     <button class="add" data-add aria-label="Add money in or out">${svg('add')}</button>
     ${tab('categories', tr`Categories`)}${tab('more', tr`More`)}</div></nav>`;
@@ -65,15 +76,16 @@ function currencyTabs() {
     `<button data-cur="${esc(c)}" aria-pressed="${c === S.cur}">${esc(c)}</button>`).join('')}</div>`;
 }
 
+const switcher = () => (canSwitch() ? tr`<button class="btn quiet switch" data-switch aria-label="Switch account, now ${esc(S.data.user.account)}"><span class="clip">${esc(S.data.user.account)}</span><span aria-hidden="true">▾</span></button>` : '');
 function overview() {
   const inn = monthKind(S.month, 'income'), out = monthKind(S.month, 'expense'), saved = monthKind(S.month, 'saving');
   const left = inn - out - saved;
   if (!S.data.totals.length) {
-    return tr`${monthHeader()}<section class="card"><h2>Nothing here yet</h2>
+    return tr`${switcher()}${monthHeader()}<section class="card"><h2>Nothing here yet</h2>
       <p class="soft">Tap + to note something you spent, or bring in your Revolut history to see where the money went.</p>
       <div class="two"><button class="btn" data-add>Add spending</button><button class="btn quiet" data-tab="importer">Import Revolut</button></div></section>`;
   }
-  return `${monthHeader()}${currencyTabs()}
+  return `${switcher()}${monthHeader()}${currencyTabs()}
     <section class="card"><div><p class="soft">${left < 0 ? tr`Overspent by` : tr`Left over`}</p>
       <p class="left-over num">${money(Math.abs(left))}</p></div>
       <div class="stats">${[['income', tr`In`, inn], ['expense', tr`Out`, out], ['saving', tr`Put aside`, saved]].map(([k, l, n]) =>
@@ -530,7 +542,7 @@ function categories() {
 function more() {
   const u = S.data.user;
   return tr`<h1>More</h1>
-    ${u.admin ? tr`<section class="card"><h2>🛠 Admin</h2><p class="soft">All tenants, their plans, people, AI use and payments, on a page of its own. Only admins can open it.</p><a class="btn" href="/admin">Open admin page</a></section>` : ''}
+    ${u.admin && !u.acting ? tr`<section class="card"><h2>🛠 Admin</h2><p class="soft">All tenants, their plans, people, AI use and payments, on a page of its own. Only admins can open it.</p><a class="btn" href="/admin">Open admin page</a></section>` : ''}
     <section class="card"><h2>Revolut</h2><p class="soft">Bring in your statement. Payments you already imported are skipped, so you can do this as often as you like. Have a joint account? Import both statements, and transfers between them cancel out.</p>
       <button class="btn" data-tab="importer">Import statement</button>
       ${S.data.imports.length ? `<div>${S.data.imports.map((b) => tr`<div class="row line"><span class="grow small">${b.n} payments<br><span class="soft">${b.first} to ${b.last}</span></span><button class="link small" data-undo="${b.id}">Remove</button></div>`).join('')}</div>` : ''}</section>
@@ -538,14 +550,16 @@ function more() {
     <section class="card"><h2>Language</h2><div class="seg" role="group" aria-label="Language">${langButtons()}</div></section>
     <section class="card"><h2>Your data</h2><label class="field">Main currency<select id="currency">${[...new Set([u.currency, ...CURRENCIES])].map((c) => `<option ${c === u.currency ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
       <button class="btn quiet" id="export">Download everything as CSV</button></section>
+    ${several() ? tr`<section class="card list"><h2>Your accounts</h2>${tenantButtons()}</section>` : ''}
     <section class="card list"><h2>People in this account</h2><p class="soft small">Everyone here sees and edits the same money, and shares one plan.</p>
-      ${S.data.people.map((p) => (u.owner && !p.me ? `<button class="tx row" data-person="${p.id}"><span class="grow clip">${esc(p.username)}</span><span class="soft" aria-hidden="true">›</span></button>` : `<div class="row line"><span class="grow clip">${esc(p.username)} ${p.me ? tr`(you)` : ''}</span><span class="soft small">${p.owner ? tr`Owner` : ''}</span></div>`)).join('')}
-      ${u.owner ? tr`<button class="btn quiet" id="addperson">Add person</button>` : tr`<p class="soft small">Only the owner can add or remove people.</p>`}</section>
+      ${S.data.people.map((p) => (u.owner && !p.me ? `<button class="tx row" data-person="${p.id}"><span class="grow clip">${esc(p.username)}</span><span class="soft" aria-hidden="true">›</span></button>` : `<div class="row line"><span class="grow clip">${esc(p.username)} ${p.me ? tr`(you)` : ''}</span><span class="soft small">${p.owner ? tr`Owner` : p.admin ? tr`Administrator` : ''}</span></div>`)).join('')}
+      ${u.owner ? tr`<button class="btn quiet" id="addperson">Add person</button>` : tr`<p class="soft small">Only the owner can add or remove people.</p>`}
+      ${S.data.visits.length ? tr`<p class="soft small">The administrator opened this account on: ${S.data.visits.map((d) => esc(shortDate(d))).join('; ')}.</p>` : ''}</section>
     <section class="card"><h2>Your plan</h2><p>${u.plan === 'plus' ? tr`✨ Plus${u.given ? (u.until ? tr` until ${esc(shortDate(u.until))}` : '') : u.paid ? tr`, paid until ${esc(shortDate(u.paid))}` : ''}` : tr`Free, with ${S.data.ai.left ?? 0} of ${S.data.ai.of ?? 0} AI requests left this month`}</p><button class="btn quiet" data-plans>Compare plans</button>${S.data.pay.subscribed && u.owner ? (S.data.pay.portal ? tr`<a class="btn quiet" href="${esc(S.data.pay.portal)}">Manage or cancel subscription</a><p class="small soft">Opens Stripe. Use the email address you paid with.</p>` : tr`<p class="small soft">To cancel, use the link in your Stripe receipt or ask the administrator.</p>`) : ''}</section>
     <section class="card"><h2>Account</h2><p class="soft">Signed in as ${esc(u.username)}</p>
-      <button class="btn quiet" id="pw">Change password</button><button class="btn quiet" id="logout">Log out</button>
+      ${u.acting ? '' : tr`<button class="btn quiet" id="pw">Change password</button>`}<button class="btn quiet" id="logout">Log out</button>
       <a class="link small" href="/privacy.html">Privacy</a>
-      <button class="btn danger" id="del">${u.owner ? tr`Delete account` : tr`Remove my login`}</button></section>`;
+      ${u.acting ? '' : `<button class="btn danger" id="del">${u.owner ? tr`Delete account` : removal()}</button>`}</section>`;
 }
 
 /* ---------- Revolut import ---------- */
@@ -746,15 +760,16 @@ function catSheet(c, kind = c.kind) {
   });
 }
 
+const removal = () => (several() ? tr`Leave this account` : tr`Remove my login`);
 function passwordSheet(del) {
-  openSheet(tr`<form>${head(del ? (S.data.user.owner ? tr`Delete account` : tr`Remove my login`) : tr`Change password`)}
-    ${del && !S.data.user.owner ? tr`<p>This removes only your login. The account and its data stay with the owner.</p>` : del ? tr`<p>This permanently deletes your account, everything in it and the logins of everyone who shares it. It can’t be undone. Download your data first if you want a copy.</p>${S.data.pay.subscribed ? tr`<p class="error">Cancel your Plus subscription first. Deleting the account does not stop Stripe’s charges.</p>` : ''}` : ''}
+  openSheet(tr`<form>${head(del ? (S.data.user.owner ? tr`Delete account` : removal()) : tr`Change password`)}
+    ${del && !S.data.user.owner ? (several() ? tr`<p>You will no longer see this account. Your login and your other accounts stay.</p>` : tr`<p>This removes only your login. The account and its data stay with the owner.</p>`) : del ? tr`<p>This permanently deletes your account, everything in it and the logins that have no other account. It can’t be undone. Download your data first if you want a copy.</p>${S.data.pay.subscribed ? tr`<p class="error">Cancel your Plus subscription first. Deleting the account does not stop Stripe’s charges.</p>` : ''}` : ''}
     <input type="hidden" name="username" value="${esc(S.data.user.username)}" autocomplete="username">
     <label class="field">Current password<input type="password" name="current" required autocomplete="current-password"></label>
     ${del ? '' : tr`<label class="field">New password (at least 8 characters)<input type="password" name="next" required minlength="8" autocomplete="new-password" data-strength="${esc(S.data.user.username)}"><span class="strength" aria-live="polite"></span></label>`}
-    <p class="error" role="alert"></p><button class="btn" type="submit">${del ? (S.data.user.owner ? tr`Delete everything` : tr`Remove my login`) : tr`Change password`}</button></form>`);
+    <p class="error" role="alert"></p><button class="btn" type="submit">${del ? (S.data.user.owner ? tr`Delete everything` : removal()) : tr`Change password`}</button></form>`);
   onSubmit($('form', sheet), async (f) => {
-    if (del) { await api('DELETE', 'account', { password: f.current }); S.data = null; S.auth = 'signup'; sheet.close(); render(); toast(tr`Account deleted`); }
+    if (del) { const { more } = await api('DELETE', 'account', { password: f.current }); if (more) { location.reload(); return; } on.account = null; S.data = null; S.auth = 'signup'; sheet.close(); render(); toast(tr`Account deleted`); }
     else { await api('PUT', 'password', f); sheet.close(); toast(tr`Password changed. Other devices were logged out.`); }
   });
 }
@@ -775,6 +790,7 @@ function renderLanding() {
     <h2>Plans</h2>${PLANS()}<p class="small soft">You start with Free. Plus is optional. <a href="/privacy.html">Privacy</a></p></main>`;
   app.querySelectorAll('[data-auth]').forEach((b) => { b.onclick = () => { S.auth = b.dataset.auth; renderLanding(); }; });
   onSubmit($('form', app), async (f) => {
+    on.account = null;
     await api('POST', S.auth, f);
     localStorage.setItem('known', '1');
     Object.assign(S, { tab: 'overview', month: today().slice(0, 7), filter: null, find: null, all: null, review: null, chat: [], analyses: {} });
@@ -804,7 +820,10 @@ app.addEventListener('click', (e) => {
       try { await addNew({ ...a, currency: S.data.user.currency }); a.done = true; await refresh(); toast(tr`Saved`); }
       finally { b.disabled = !!a.done; }
     });
-  } else if ('plans' in d) plansSheet();
+  } else if (d.tenant) attempt(async () => { await api('POST', 'tenant', { id: d.tenant }); location.reload(); });
+  else if ('switch' in d) { openSheet(`<div class="advice">${head(tr`Switch account`)}<div>${tenantButtons()}</div></div>`); sheet.querySelectorAll('[data-tenant]').forEach((x) => { x.onclick = () => attempt(async () => { await api('POST', 'tenant', { id: x.dataset.tenant }); location.reload(); }); }); }
+  else if ('leave' in d) attempt(async () => { await api('POST', 'leave', {}); location.href = '/admin'; });
+  else if ('plans' in d) plansSheet();
   else if (d.analysis) attempt(() => analysisSheet(d.analysis));
   else if (d.advice) attempt(() => adviceSheet(d.advice));
   else if ('salary' in d) attempt(salarySheet);
@@ -860,10 +879,10 @@ const wire = {
   },
   more() {
     $('#currency').onchange = (e) => attempt(async () => { await api('PUT', 'settings', { currency: e.target.value }); S.cur = e.target.value; await refresh(); toast(tr`Saved`); });
-    $('#pw').onclick = () => passwordSheet(false);
+    if ($('#pw')) $('#pw').onclick = () => passwordSheet(false);
     if ($('#addperson')) $('#addperson').onclick = () => addPersonSheet(tr`this account`, async (f) => { await api('POST', 'people', f); }, peopleChanged);
-    $('#del').onclick = () => passwordSheet(true);
-    $('#logout').onclick = () => attempt(async () => { await api('POST', 'logout', {}); S.data = null; S.auth = 'login'; render(); });
+    if ($('#del')) $('#del').onclick = () => passwordSheet(true);
+    $('#logout').onclick = logOut;
     $('#export').onclick = () => attempt(async () => {
       const all = await api('GET', 'transactions', null, '?month=all');
       saveCsv('moneytrail', [[tr`Date`, tr`Type`, tr`Category`, tr`Amount`, tr`Currency`, tr`Note`], ...all.map((t) => [t.date, t.own ? tr`Between own accounts` : KIND[t.kind], catOf(t.category_id)?.name, (t.amount / 100).toFixed(2), t.currency, t.note])]);

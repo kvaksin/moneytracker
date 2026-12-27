@@ -226,6 +226,15 @@ main.admin { max-width: 1200px; padding-bottom: calc(40px + env(safe-area-inset-
 @media (min-width: 860px) { .halves, .advice .halves { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 32px; } .admin-tools { grid-template-columns: minmax(240px, 1fr) auto; } .wide-sheet { max-width: 960px; } }
 @media (max-width: 859px) { .tenant-list :is(th, td):is(:nth-child(3), :nth-child(4), :nth-child(5), :nth-child(7)) { display: none; } .tenant-list :is(th, td):nth-child(6) { padding-right: 0; } .tenant-list table { table-layout: fixed; } .tenant-list th:nth-child(6) { width: 27%; } .tenant-list thead th { white-space: normal; } .tenant-list tbody th > span { max-width: 100%; } }
 
+/* an admin inside a tenant's account */
+.acting { position: sticky; top: 0; z-index: 5; display: flex; gap: 12px; align-items: center; justify-content: center; padding: calc(8px + env(safe-area-inset-top)) 16px 8px; background: var(--card); border-bottom: 2px solid var(--out); font-size: .9375rem; }
+.acting span { max-width: 48ch; overflow-wrap: anywhere; } .acting .btn { flex: none; min-height: 44px; } .acting + main { padding-top: 16px; }
+
+/* several accounts in one login */
+.switch { justify-self: start; display: flex; gap: 8px; align-items: center; max-width: 100%; min-height: 44px; padding: 0 14px; }
+a.tx { color: inherit; text-decoration: none; }
+.choose { max-width: 440px; align-content: center; min-height: 80vh; }
+
 /* admin CRM */
 .days.year { grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 4px; }
 textarea { font: inherit; font-size: 16px; color: inherit; width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); resize: vertical; }

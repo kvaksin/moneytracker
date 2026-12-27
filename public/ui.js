@@ -18,14 +18,16 @@ export function sum(cents, cur) {
 }
 
 /** What a page does when the login has ended or the free AI requests are used up. */
-export const on = { loggedOut() {}, limit() {} };
+export const on = { loggedOut() {}, limit() {}, account: null };
 export async function api(method, route, body, query = '') {
   let res;
   try {
-    res = await fetch(`/api/${route}${query}`, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body && JSON.stringify(body) });
+    res = await fetch(`/api/${route}${query}`, { method, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(on.account ? { 'X-Account': on.account } : {}) }, body: body && JSON.stringify(body) });
   } catch { throw new Error(tr`No connection. Check your internet and try again.`); }
   const out = await res.json().catch(() => ({ error: tr`Something went wrong. Please try again.` }));
   if (res.status === 401 && route !== 'login') on.loggedOut();
+  // The login now shows another account, for example because an admin opened a tenant in a second tab.
+  if (res.status === 412) location.reload();
   if (res.status === 402) setTimeout(() => on.limit(out.error));
   if (!res.ok) throw Object.assign(new Error(out.error), { status: res.status });
   return out;
@@ -84,19 +86,21 @@ export function addPersonSheet(where, save, done) {
   $('[name=username]', sheet).focus();
   onSubmit($('form', sheet), async (f) => { await save(f); await done(tr`${f.username.trim().toLowerCase()} added`); });
 }
-/** `route` is users for an admin, who may also change the owner, or people for an owner. */
-export function personSheet(p, route, done) {
-  openSheet(tr`<form>${head(p.username)}${passwordField(tr`New password (at least 8 characters)`, p.username)}
+/** `route` is users for an admin, who may also change the owner, or people for an owner. `account` is the tenant the admin is looking at. */
+export function personSheet(p, route, done, account, assign) {
+  openSheet(tr`<form>${head(p.username)}${p.admin ? tr`<p class="soft">This is an administrator.</p>` : tr`${passwordField(tr`New password (at least 8 characters)`, p.username)}
     <p class="small soft">This logs them out everywhere. Give them the new password yourself.</p>
-    <p class="error" role="alert"></p><button class="btn" type="submit">Change password</button>
-    ${route === 'users' && !p.owner ? tr`<button class="btn quiet" type="button" id="own">Make owner</button>` : ''}
+    <p class="error" role="alert"></p><button class="btn" type="submit">Change password</button>`}
+    ${assign ? tr`<button class="btn quiet" type="button" id="assignto">Give access to another tenant</button>` : ''}
+    ${route === 'users' && !p.owner && !p.admin ? tr`<button class="btn quiet" type="button" id="own">Make owner</button>` : ''}
     ${p.owner ? tr`<p class="small soft">The owner can’t be removed. Make someone else the owner first, or delete the account.</p>` : tr`<button class="btn danger" type="button" id="rm">Remove person</button>`}</form>`);
   onSubmit($('form', sheet), async (f) => { await api('PUT', route, { id: p.id, password: f.password }); await done(tr`Password changed for ${p.username}`); });
-  if ($('#own', sheet)) $('#own', sheet).onclick = () => attempt(async () => { await api('PUT', 'users', { id: p.id, owner: true }); await done(tr`${p.username} is now the owner`); });
+  if (assign) $('#assignto', sheet).onclick = assign;
+  if ($('#own', sheet)) $('#own', sheet).onclick = () => attempt(async () => { await api('PUT', 'users', { id: p.id, account, owner: true }); await done(tr`${p.username} is now the owner`); });
   if ($('#rm', sheet)) $('#rm', sheet).onclick = () => {
-    openSheet(tr`<form>${head(tr`Remove ${p.username}?`)}<p>They can no longer log in. The account keeps all its data.</p>${ownPassword}
+    openSheet(tr`<form>${head(tr`Remove ${p.username}?`)}<p>They lose access to this account. If they have no other account, their login is deleted. The account keeps all its data.</p>${ownPassword}
       <p class="error" role="alert"></p><button class="btn" type="submit">Remove person</button></form>`);
-    onSubmit($('form', sheet), async (f) => { await api('DELETE', route, { id: p.id, password: f.password }); await done(tr`${p.username} removed`); });
+    onSubmit($('form', sheet), async (f) => { await api('DELETE', route, { id: p.id, account, password: f.password }); await done(tr`${p.username} removed`); });
   };
 }
 

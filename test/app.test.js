@@ -281,8 +281,8 @@ test('admin manages accounts and people, others cannot', async () => {
   assert.deepEqual([boot.user.admin, boot.user.owner, boot.user.account, boot.categories.length], [false, true, 'The Newbies', 15]);
   const find = async () => (await a('GET', 'accounts')).body.find((x) => x.name === 'The Newbies');
   const account = await find(), id = account.id, nid = account.people[0].id;
-  assert.deepEqual(Object.keys(account).sort(), ['admin', 'allowance', 'blocked', 'cap', 'created', 'given', 'id', 'last', 'mode', 'name', 'paid', 'people', 'plan', 'since', 'subscribed', 'until', 'used']);
-  assert.deepEqual(Object.keys(account.people[0]).sort(), ['admin', 'id', 'owner', 'username']);
+  assert.deepEqual(Object.keys(account).sort(), ['admin', 'allowance', 'blocked', 'cap', 'created', 'given', 'id', 'last', 'mode', 'name', 'own', 'paid', 'people', 'plan', 'since', 'subscribed', 'until', 'used']);
+  assert.deepEqual(Object.keys(account.people[0]).sort(), ['admin', 'id', 'me', 'owner', 'username']);
 
   assert.equal((await a('PUT', 'users', { id: nid, password: 'second-pass-2' })).status, 200);
   assert.equal((await n('GET', 'bootstrap')).status, 401);
@@ -290,15 +290,15 @@ test('admin manages accounts and people, others cannot', async () => {
   assert.equal((await a('POST', 'users', { account: id, username: 'helper', password: 'third-pass-3' })).status, 200);
   assert.equal((await m('POST', 'login', { username: 'helper', password: 'third-pass-3' })).status, 200);
   const hid = (await find()).people[1].id;
-  assert.equal((await a('DELETE', 'users', { id: nid, password: pw })).status, 400); // the owner stays
-  assert.equal((await a('PUT', 'users', { id: hid, owner: true })).status, 200);
+  assert.equal((await a('DELETE', 'users', { id: nid, account: id, password: pw })).status, 400); // the owner stays
+  assert.equal((await a('PUT', 'users', { id: hid, account: id, owner: true })).status, 200);
   assert.deepEqual((await find()).people.map((p) => [p.username, p.owner]), [['helper', true], ['newbie', false]]);
-  assert.equal((await a('DELETE', 'users', { id: nid, password: pw })).status, 200);
+  assert.equal((await a('DELETE', 'users', { id: nid, account: id, password: pw })).status, 200);
   assert.equal((await n('GET', 'bootstrap')).status, 401);
   assert.equal((await a('PUT', 'accounts', { id, name: 'Renamed' })).status, 200);
 
   assert.equal((await a('PUT', 'users', { id: aid, password: 'whatever-9' })).status, 403);
-  assert.equal((await a('DELETE', 'users', { id: aid, password: pw })).status, 403);
+  assert.equal((await a('DELETE', 'users', { id: aid, account: id, password: pw })).status, 404); // not in that account, and untouched
   assert.equal((await a('DELETE', 'accounts', { id: home, password: pw })).status, 403);
   assert.equal((await a('PUT', 'accounts', { id: home, plan: 'free' })).status, 403);
   assert.equal((await a('DELETE', 'accounts', { id, password: 'wrong-one' })).status, 403);
@@ -337,7 +337,7 @@ test('people in one account share data and plan; other accounts stay separate', 
   assert.equal((await o('DELETE', 'people', { id: xid, password: pw })).status, 404);
   assert.equal((await o('DELETE', 'people', { id: oid, password: pw })).status, 404);
   await q(`update users set is_admin=true where id=$1`, [mid]);
-  assert.equal((await o('PUT', 'people', { id: mid, password: 'taken-over-1' })).status, 404); // an admin's login can't be taken over
+  assert.equal((await o('PUT', 'people', { id: mid, password: 'taken-over-1' })).status, 403); // an admin's login can't be taken over
   await q(`update users set is_admin=false where id=$1`, [mid]);
 
   // Passwords and sessions belong to the person, not the account.
@@ -1001,7 +1001,7 @@ test('the admin page is separate: its own address, its own code, nothing for oth
   // Every address the page calls is either the login or closed to people who are not admins.
   const calls = new Set([...admin.matchAll(/api\('(\w+)', '([\w-]+)'/g)].map((m) => `${m[1]} ${m[2]}`));
   for (const r of ['accounts', 'usage', 'ai-daily', 'pay-pages', 'crm']) { assert.ok(admin.includes(`'${r}'`)); calls.add(`GET ${r}`); }
-  for (const c of ['POST login', 'POST logout']) assert.ok(calls.delete(c), c);
+  for (const c of ['POST login', 'POST logout', 'POST tenant']) assert.ok(calls.delete(c), c);
   const h = createApp(q, {});
   let cookie = '';
   const u = async (method, route, body = {}) => { const r = await h({ method, route, body, query: new URLSearchParams(), cookieHeader: cookie, ip: '88', contentType: 'application/json' }); if (r.setCookie) cookie = r.setCookie.split(';')[0]; return r; };
@@ -1010,7 +1010,7 @@ test('the admin page is separate: its own address, its own code, nothing for oth
   assert.ok(calls.size > 9);
   for (const c of calls) assert.equal((await u(...c.split(' '))).status, 403, c);
   // The app itself no longer carries the admin screens.
-  for (const r of ['accounts', 'usage', 'ai-daily', 'pay-pages', 'ai-limits', 'revert', 'crm']) assert.doesNotMatch(app, new RegExp(`'${r}'`), r);
+  for (const r of ['accounts', 'usage', 'ai-daily', 'pay-pages', 'ai-limits', 'revert', 'crm', 'assign', 'open']) assert.doesNotMatch(app, new RegExp(`'${r}'`), r);
   // Names that are used but neither imported nor defined would only fail when a button is pressed.
   const shared = [...read('public/ui.js').matchAll(/^export (?:async )?(?:const|function) ([\w$]+)/gm)].map((m) => m[1]);
   assert.ok(shared.length > 20);
@@ -1147,4 +1147,143 @@ test('CRM keeps payments and notes per tenant, for admins only', async () => {
   assert.equal((await boss('DELETE', 'accounts', { id: bob, password: pw })).status, 200);
   assert.equal((await notes(bob)).length, 0);
   assert.equal((await get()).payments.find((p) => p.id === 'crm3').account, null);
+});
+
+test('one login can use several tenants and chooses between them', async () => {
+  const boss = client('160'), [ann, bob, cat] = ['161', '162', '163'].map(client), other = client('164');
+  await boss('POST', 'signup', { username: 'boss.move', password: pw }); await other('POST', 'signup', { username: 'boss.other', password: pw });
+  for (const [c, n] of [[ann, 'mv.ann'], [bob, 'mv.bob'], [cat, 'mv.cat']]) await c('POST', 'signup', { username: n, password: pw });
+  await q(`update users set is_admin=true where username in ('boss.move','boss.other')`);
+  const who = async (n) => (await q(`select u.id, m.account_id as account, m.owner from users u join members m on m.user_id=u.id where username=$1 order by m.owner desc`, [n]))[0];
+  const a = await who('mv.ann'), b = await who('mv.bob'), c = await who('mv.cat'), me = await who('boss.move'), them = await who('boss.other');
+  const assign = async (id, account, by = boss) => (await by('POST', 'assign', { id, account })).status, boot = async (x) => (await x('GET', 'bootstrap')).body;
+  const notes = async (x) => (await x('GET', 'transactions', null, 'month=all')).body.map((t) => t.note), row = async (id) => (await boss('GET', 'accounts')).body.find((x) => x.id === id);
+  await ann('POST', 'transactions', tx({ note: 'of ann' })); await bob('POST', 'transactions', tx({ note: 'of bob' }));
+  assert.deepEqual([(await boot(bob)).choose, (await boot(bob)).tenants.length], [false, 1]);
+  assert.equal(await assign(b.id, a.account, ann), 403);
+  assert.equal((await bob('POST', 'tenant', { id: a.account })).status, 404);
+  for (const [id, to, status] of [[b.id, b.account, 400], [b.id, them.account, 403], [them.id, a.account, 403], [randomUUID(), a.account, 404], [b.id, randomUUID(), 404]]) assert.equal(await assign(id, to), status);
+  assert.equal(await assign(b.id, a.account), 200);
+  // Still logged in and in the account used last, but asked to choose.
+  assert.deepEqual([(await boot(bob)).choose, (await boot(bob)).tenants.map((t) => t.name), await notes(bob)], [true, ['mv.ann', 'mv.bob'], ['of bob']]);
+  assert.equal((await bob('POST', 'tenant', { id: a.account })).status, 200);
+  assert.deepEqual([(await boot(bob)).choose, (await boot(bob)).user.owner, await notes(bob)], [false, false, ['of ann']]);
+  assert.equal((await bob('POST', 'people', { username: 'mv.x', password: pw })).status, 403);
+  await bob('POST', 'login', { username: 'mv.bob', password: pw }); // a new login asks again
+  assert.equal((await boot(bob)).choose, true);
+  await bob('POST', 'tenant', { id: b.account });
+  assert.deepEqual([(await boot(bob)).user.owner, await notes(bob), await notes(ann)], [true, ['of bob'], ['of ann']]);
+  assert.deepEqual((await row(a.account)).people.map((p) => [p.username, p.owner]), [['mv.ann', true], ['mv.bob', false]]);
+
+  // The owner of one account must not get into this person's other account.
+  assert.equal((await ann('PUT', 'people', { id: b.id, password: 'taken-over-1' })).status, 403);
+  // Removing takes away one account; the login and the other account stay.
+  assert.equal((await ann('DELETE', 'people', { id: b.id, password: pw })).status, 200);
+  assert.deepEqual([(await boot(bob)).tenants.length, await notes(bob)], [1, ['of bob']]);
+  assert.equal((await bob('POST', 'tenant', { id: a.account })).status, 404);
+  // Removed while it is open: the login falls back to the other account.
+  await assign(b.id, a.account); await bob('POST', 'tenant', { id: a.account });
+  assert.equal((await boss('DELETE', 'users', { id: b.id, account: b.account, password: pw })).status, 400); // owns it
+  assert.equal((await boss('DELETE', 'users', { id: b.id, account: a.account, password: pw })).status, 200);
+  assert.deepEqual(await notes(bob), ['of bob']);
+  assert.equal((await boss('DELETE', 'users', { id: b.id, account: a.account, password: pw })).status, 404);
+  assert.equal((await boss('PUT', 'users', { id: b.id, account: a.account, owner: true })).status, 404); // not a member
+  // Leaving one's own access, then deleting an account that is not the only one.
+  await assign(b.id, a.account); await bob('POST', 'tenant', { id: a.account });
+  assert.deepEqual((await bob('DELETE', 'account', { password: pw })).body, { ok: true, more: true });
+  assert.deepEqual([await notes(bob), await notes(ann)], [['of bob'], ['of ann']]);
+  await assign(b.id, a.account); await assign(c.id, b.account);
+  await bob('POST', 'tenant', { id: b.account });
+  assert.deepEqual((await bob('DELETE', 'account', { password: pw })).body, { ok: true, more: true });
+  assert.deepEqual([await notes(bob), (await boot(cat)).tenants.map((t) => t.name)], [['of ann'], ['mv.cat']]);
+  assert.equal((await q(`select 1 from transactions where user_id=$1`, [b.account])).length, 0);
+  // The admin's own account works too, and another admin can't touch someone who shares it.
+  assert.equal(await assign(c.id, me.account), 200);
+  assert.equal((await row(me.account)).own, true);
+  assert.equal((await other('PUT', 'users', { id: c.id, password: 'taken-over-2' })).status, 403);
+  assert.equal(await assign(c.id, a.account, other), 403);
+  await q(`with u as (insert into users (username, password_hash) select 'mv.fill' || n, 'x' from generate_series(1,8) n returning id) insert into members (user_id, account_id) select id, $1 from u`, [a.account]);
+  assert.equal(await assign(c.id, a.account), 400); // full
+});
+
+test('running the schema again keeps who has access', async () => {
+  const list = () => q(`select user_id, account_id, owner from members order by 1, 2`), before = await list();
+  for (const x of readFileSync(new URL('../lib/schema.sql', import.meta.url), 'utf8').replace(/^--.*$/gm, '').split(/;[ \t]*(?:--.*)?$/m).filter((x) => x.trim())) await q(x);
+  assert.deepEqual(await list(), before);
+  assert.equal((await q(`select 1 from users u where account_id is not null and not exists(select 1 from members m where m.user_id=u.id and m.account_id=u.account_id)`)).length, 0);
+});
+
+test('an admin opens a tenant’s account, visibly and for an hour', async () => {
+  const boss = client('170'), t = client('171'), other = client('172');
+  await boss('POST', 'signup', { username: 'boss.open', password: pw }); await t('POST', 'signup', { username: 'op.tenant', password: pw }); await other('POST', 'signup', { username: 'boss.open2', password: pw });
+  await q(`update users set is_admin=true where username in ('boss.open','boss.open2')`);
+  const id = async (n) => (await q(`select account_id as id from users where username=$1`, [n]))[0].id, tenant = await id('op.tenant'), home = await id('boss.open');
+  await t('POST', 'transactions', tx({ note: 'theirs' })); await boss('POST', 'transactions', tx({ note: 'mine' }));
+  const notes = async (c) => (await c('GET', 'transactions', null, 'month=all')).body.map((x) => x.note).sort(), user = async (c) => (await c('GET', 'bootstrap')).body.user;
+  assert.deepEqual((await t('GET', 'bootstrap')).body.visits, []);
+  assert.equal((await t('POST', 'open', { id: home, password: pw })).status, 403);
+  assert.equal((await boss('POST', 'open', { id: tenant, password: 'wrong-one' })).status, 403);
+  assert.equal((await boss('POST', 'open', { id: await id('boss.open2'), password: pw })).status, 403);
+  assert.deepEqual(await notes(boss), ['mine']);
+  assert.equal((await boss('POST', 'open', { id: tenant, password: pw })).status, 200);
+  assert.deepEqual(await notes(boss), ['theirs']);
+  const now = await user(boss);
+  assert.deepEqual([now.id, now.acting, now.owner, now.plan, now.username], [tenant, true, false, 'free', 'boss.open']);
+  await boss('POST', 'transactions', tx({ note: 'helped', amount: 777 }));
+  assert.deepEqual(await notes(t), ['helped', 'theirs']);
+  for (const x of ['PUT password', 'DELETE account', 'POST people', 'PUT people', 'DELETE people', 'PUT ai', 'POST tips', 'POST analysis', 'POST chat', 'POST scan', 'POST sort'])
+    assert.equal((await boss(...x.split(' '), { password: pw, current: pw, next: 'whatever-99', username: 'x.y.z', on: true })).status, 403, x);
+  assert.equal((await q(`select 1 from users where username='boss.open'`)).length, 1);
+  // The admin page still works from the admin's own account, and the tenant sees the visit.
+  const rows = (await boss('GET', 'accounts')).body;
+  assert.deepEqual([rows.find((x) => x.own).id, (await boss('PUT', 'accounts', { id: tenant, name: 'Opened' })).status, (await boss('PUT', 'accounts', { id: home, name: 'No' })).status], [home, 200, 403]);
+  assert.equal((await t('GET', 'bootstrap')).body.visits.length, 1);
+  assert.deepEqual([(await user(t)).acting, (await user(other)).acting], [false, false]);
+  assert.equal((await boss('POST', 'leave')).status, 200);
+  assert.deepEqual(await notes(boss), ['mine']);
+  // It ends by itself, and at once for someone who is no longer an admin.
+  await boss('POST', 'open', { id: tenant, password: pw });
+  await q(`update users set is_admin=false where username='boss.open'`); assert.deepEqual(await notes(boss), ['mine']);
+  await q(`update users set is_admin=true where username='boss.open'`); assert.deepEqual(await notes(boss), ['helped', 'theirs']);
+  await q(`update sessions set as_until=now() - interval '1 second' where as_account=$1`, [tenant]);
+  assert.deepEqual(await notes(boss), ['mine']);
+  // A page that still shows the other account can neither read nor save.
+  let cookie = '';
+  const page = async (method, route, account, body = {}) => { const r = await handle({ method, route, account, body: method === 'GET' ? null : body, query: new URLSearchParams('month=all'), cookieHeader: cookie, ip: '173', contentType: 'application/json' }); if (r.setCookie) cookie = r.setCookie.split(';')[0]; return r.status; };
+  await page('POST', 'login', undefined, { username: 'boss.open', password: pw });
+  assert.deepEqual([await page('POST', 'transactions', tenant, tx()), await page('GET', 'transactions', tenant), await page('GET', 'transactions', home), await page('GET', 'bootstrap', tenant)], [412, 412, 200, 200]);
+  assert.deepEqual(await notes(boss), ['mine']);
+});
+
+test('an admin chooses between the admin page, their own account and tenants they belong to', async () => {
+  const boss = client('180'), t = client('181'), two = client('182');
+  await boss('POST', 'signup', { username: 'boss.pick', password: pw }); await two('POST', 'signup', { username: 'boss.pick2', password: pw }); await t('POST', 'signup', { username: 'pick.tenant', password: pw });
+  await q(`update users set is_admin=true where username in ('boss.pick','boss.pick2')`);
+  const who = async (n) => (await q(`select id, account_id as account from users where username=$1`, [n]))[0], me = await who('boss.pick'), tenant = (await who('pick.tenant')).account;
+  const boot = async (c) => (await c('GET', 'bootstrap')).body;
+  await t('POST', 'transactions', tx({ note: 'theirs' }));
+  assert.equal((await boot(boss)).choose, true); // even with one account, because of the admin page
+  await boss('POST', 'tenant', { id: me.account });
+  assert.deepEqual([(await boot(boss)).choose, (await boot(boss)).user.plan], [false, 'plus']);
+  assert.equal((await boss('POST', 'assign', { id: me.id, account: tenant })).status, 200);
+  assert.equal((await boss('POST', 'tenant', { id: tenant })).status, 200);
+  const b = await boot(boss);
+  assert.deepEqual([b.user.id, b.user.acting, b.user.owner, b.user.plan, b.tenants.length, b.visits], [tenant, false, false, 'free', 2, []]);
+  assert.deepEqual((await boss('GET', 'transactions', null, 'month=all')).body.map((x) => x.note), ['theirs']);
+  // The tenant stays a normal one, which the admin can manage while it is open. Their own account stays closed.
+  const row = (await boss('GET', 'accounts')).body.find((x) => x.id === tenant);
+  assert.deepEqual([row.admin, row.own, row.people.map((p) => [p.username, p.admin, p.me])], [false, false, [['pick.tenant', false, false], ['boss.pick', true, true]]]);
+  assert.equal((await boss('PUT', 'accounts', { id: tenant, name: 'Picked' })).status, 200);
+  assert.equal((await boss('PUT', 'accounts', { id: me.account, name: 'No' })).status, 403);
+  assert.equal((await two('PUT', 'accounts', { id: tenant, name: 'Picked again' })).status, 200);
+  // The owner sees the admin and can remove them, but not take over their login.
+  assert.deepEqual((await boot(t)).people.map((p) => [p.username, p.admin]), [['pick.tenant', false], ['boss.pick', true]]);
+  assert.equal((await t('PUT', 'people', { id: me.id, password: 'taken-over-3' })).status, 403);
+  assert.equal((await boss('PUT', 'users', { id: me.id, account: tenant, owner: true })).status, 403);
+  assert.equal((await two('POST', 'assign', { id: me.id, account: tenant })).status, 403);
+  assert.equal((await t('DELETE', 'people', { id: me.id, password: pw })).status, 200);
+  assert.deepEqual([(await boot(boss)).user.id, (await q(`select 1 from users where username='boss.pick'`)).length], [me.account, 1]);
+  await boss('POST', 'assign', { id: me.id, account: tenant });
+  assert.equal((await boss('DELETE', 'users', { id: me.id, account: tenant, password: pw })).status, 200);
+  assert.equal((await boot(boss)).tenants.length, 1);
 });

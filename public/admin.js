@@ -80,8 +80,8 @@ function tenantRows() {
 function tenants() {
   const others = S.accounts.filter((a) => !a.admin), n = (test) => count(others.filter(test).length), all = usageOf(null, month());
   const tile = (label, value) => `<div class="card"><span class="soft small">${label}</span><b class="num">${value}</b></div>`;
-  return tr`<div class="row"><h1 class="grow">Tenants</h1><button class="btn" id="addtenant">Add tenant</button></div>
-    <p class="soft">Each tenant is an account with its own private data and one plan for all its people. You manage tenants here, but you can’t see their money.</p>
+  return tr`<div class="row"><h1 class="grow">Tenants</h1><button class="btn quiet" id="assign">Assign user</button><button class="btn" id="addtenant">Add tenant</button></div>
+    <p class="soft">Each tenant is an account with its own private data and one plan for all its people. You manage tenants here. To see or edit a tenant’s money, open their account.</p>
     <div class="admin-tiles">${tile(tr`Tenants`, count(S.accounts.length))}${tile(tr`Plus`, n((a) => a.plan === 'plus'))}${tile(tr`Paying`, n((a) => a.paid))}${tile(tr`AI cost this month`, dollars(all.cost))}</div>
     <div class="admin-tools"><input type="search" id="find" placeholder="Search by tenant or username" aria-label="Search by tenant or username" autocomplete="off" autocapitalize="none" spellcheck="false" value="${esc(S.find)}">
       <div class="chips" role="group" aria-label="Show">${Object.entries(SHOW).map(([id, [label, test]]) => `<button data-show="${id}" aria-pressed="${S.show === id}">${label} <span class="num">${S.accounts.filter(test).length}</span></button>`).join('')}</div></div>
@@ -96,14 +96,14 @@ function tenantSheet(a) {
   const history = tr`${numbers}${aiCharts(S.ai.days.filter((d) => d.id === a.id))}${usageTable(a)}`;
   const top = tr`${head(a.name)}<p class="soft">${planLine(a)} · joined ${esc(shortDate(a.created))}</p>`;
   if (a.admin) { openSheet(tr`<div class="advice">${top}<p class="soft">This is an admin’s account. Manage its people in the app, under More. It has no AI limits of its own, but the limit for all tenants still applies.</p>${history}</div>`); return; }
-  openSheet(tr`<div class="advice">${top}<div class="halves"><div>
+  openSheet(tr`<div class="advice">${top}<button class="btn quiet" type="button" id="open">Open this account</button><div class="halves"><div>
     <form id="planform"><h3>Plan</h3><label class="field">Plan for everyone in this account<select name="plan"><option value="auto" ${a.mode === 'auto' ? 'selected' : ''}>Automatic: Plus while they pay</option><option value="plus" ${a.mode === 'plus' ? 'selected' : ''}>✨ Plus, set by hand</option><option value="free" ${a.mode === 'free' ? 'selected' : ''}>Free, set by hand</option></select></label>
       <div id="untilbox"><label class="field">Last day of Plus (optional)<input type="date" name="until" min="${today()}" value="${a.given ? a.until ?? '' : ''}"></label>
         <div class="chips"><button type="button" data-more="1">+1 month</button><button type="button" data-more="12">+1 year</button><button type="button" data-more="0">No end date</button></div></div>
       <p class="small soft" id="planhint"></p>${a.subscribed ? tr`<p class="small error" id="stillpays">Their Stripe subscription keeps charging them. To stop it, take back the last payment below or cancel it in Stripe. A new payment switches Plus on again.</p>` : ''}
       <p class="error" role="alert"></p><button class="btn" type="submit">Save plan</button></form>
     <section class="usage"><h3>Last payment</h3>${last ? tr`<p>${sum(last.amount, last.currency)} on ${esc(shortDate(last.date))}<br><span class="small soft">Pays for Plus until ${esc(shortDate(last.until))}</span></p><button class="btn quiet" type="button" id="revert">Take back this payment</button>` : tr`<p class="small soft">No Stripe payments yet.</p>`}</section>
-    <section class="usage"><h3>People</h3>${a.people.map((p) => `<button class="tx row" type="button" data-p="${p.id}"><span class="grow clip">${esc(p.username)}</span><span class="soft small">${p.owner ? tr`Owner` : ''}</span><span class="soft" aria-hidden="true">›</span></button>`).join('')}<button class="btn quiet" type="button" id="addp">Add person</button></section>
+    <section class="usage"><h3>People</h3>${a.people.map((p) => `<button class="tx row" type="button" data-p="${p.id}"><span class="grow clip">${esc(p.username)}</span><span class="soft small">${p.owner ? tr`Owner` : p.admin ? tr`Admin` : ''}</span><span class="soft" aria-hidden="true">›</span></button>`).join('')}<button class="btn quiet" type="button" id="addp">Add person</button></section>
     <section class="usage"><h3>Account</h3><button class="btn quiet" type="button" id="rename">Rename</button><button class="btn danger" type="button" id="rm">Delete account</button></section></div>
     <div><form id="aiform"><h3>AI limits</h3><label class="check"><input type="checkbox" name="on" ${a.blocked ? '' : 'checked'}>AI is allowed for this tenant</label>
       <label class="field">Requests per month (empty: ${plus ? tr`no limit` : tr`${S.ai.free}, as in Free`})<input name="allowance" inputmode="numeric" pattern="[0-9]*" autocomplete="off" value="${a.allowance ?? ''}"></label>
@@ -120,8 +120,9 @@ function tenantSheet(a) {
   form.querySelectorAll('[data-more]').forEach((b) => { b.onclick = () => { const n = +b.dataset.more; until.value = n ? addMonths(until.value > today() ? until.value : today(), n) : ''; }; });
   onSubmit(form, async () => { await api('PUT', 'accounts', { id: a.id, plan: plan.value, until: plan.value === 'plus' ? until.value || null : null }); await backTo(a.id, tr`Plan changed for ${a.name}`); });
   if (last) $('#revert', sheet).onclick = () => revertSheet(a);
-  sheet.querySelectorAll('[data-p]').forEach((b) => { b.onclick = () => personSheet(a.people.find((p) => p.id === b.dataset.p), 'users', (message) => backTo(a.id, message)); });
-  $('#addp', sheet).onclick = () => addPersonSheet(a.name, (f) => api('POST', 'users', { ...f, account: a.id }), (message) => backTo(a.id, message));
+  sheet.querySelectorAll('[data-p]').forEach((b) => { b.onclick = () => personSheet(a.people.find((p) => p.id === b.dataset.p), 'users', (message) => backTo(a.id, message), a.id, a.people.some((p) => p.id === b.dataset.p && p.admin) ? null : () => assignSheet({ person: b.dataset.p })); });
+  $('#open', sheet).onclick = () => openTenant(a);
+  $('#addp', sheet).onclick = () => peopleFor(a);
   onSubmit($('#aiform', sheet), async (f) => {
     const n = String(f.allowance).trim();
     await api('PUT', 'ai-limits', { id: a.id, blocked: !f.on, allowance: n === '' ? null : Number(n), cap: capOf(f.cap) });
@@ -133,10 +134,56 @@ function tenantSheet(a) {
     onSubmit($('form', sheet), async (f) => { await api('PUT', 'accounts', { id: a.id, name: f.name }); await backTo(a.id, tr`Saved`); });
   };
   $('#rm', sheet).onclick = () => {
-    openSheet(tr`<form>${head(tr`Delete ${a.name}?`)}<p>This permanently deletes the account, the logins of everyone in it and all their payments, categories and goals. It can’t be undone.</p>${a.subscribed ? tr`<p class="error">They pay through Stripe. Cancel their subscription first, or they keep being charged.</p>` : ''}
+    openSheet(tr`<form>${head(tr`Delete ${a.name}?`)}<p>This permanently deletes the account with all its payments, categories and goals, and the logins that have no other account. It can’t be undone.</p>${a.subscribed ? tr`<p class="error">They pay through Stripe. Cancel their subscription first, or they keep being charged.</p>` : ''}
       ${ownPassword}<p class="error" role="alert"></p><button class="btn" type="submit">Delete account</button></form>`);
     onSubmit($('form', sheet), async (f) => { await api('DELETE', 'accounts', { id: a.id, password: f.password }); sheet.close(); await load(); toast(tr`${a.name} deleted`); });
   };
+}
+/** Logins an admin may give more tenants, with the tenants each one has now. */
+function logins() {
+  const all = new Map();
+  for (const a of S.accounts) if (!a.admin || a.own) for (const p of a.people) if (!p.admin || p.me) all.set(p.id, { id: p.id, me: p.me, username: p.username, accounts: [...(all.get(p.id)?.accounts ?? []), a] });
+  return [...all.values()].sort((x, y) => x.username.localeCompare(y.username));
+}
+const names = (p) => p.accounts.map((a) => a.name).join(', ');
+/** Adding someone to a tenant: pick a login that exists already, or make a new one. */
+function peopleFor(a) {
+  const people = logins().filter((p) => !p.accounts.includes(a)), rows = (words = '') => people.filter((p) => `${p.username} ${names(p)}`.toLowerCase().includes(words))
+    .map((p) => `<button class="tx row" type="button" data-pick="${p.id}"><span class="grow"><span class="clip" style="display:block">${esc(p.username)}</span><span class="small soft clip" style="display:block">${tr`Has access to ${esc(names(p))}`}</span></span><span class="soft" aria-hidden="true">›</span></button>`).join('') || tr`<p class="small soft">No users match.</p>`;
+  const fresh = () => addPersonSheet(a.name, (f) => api('POST', 'users', { ...f, account: a.id }), (message) => backTo(a.id, message));
+  if (!people.length) { fresh(); return; }
+  openSheet(tr`<div class="advice">${head(tr`Add person to ${a.name}`)}<button class="btn" type="button" id="fresh">Add new user</button>
+    <section class="usage"><h3>Or choose an existing user</h3>${people.length > 7 ? tr`<input type="search" id="pickfind" placeholder="Search by tenant or username" aria-label="Search by tenant or username" autocomplete="off" autocapitalize="none" spellcheck="false">` : ''}<div id="picks">${rows()}</div></section></div>`);
+  $('#fresh', sheet).onclick = fresh;
+  if ($('#pickfind', sheet)) $('#pickfind', sheet).oninput = (e) => { $('#picks', sheet).innerHTML = rows(e.target.value.trim().toLowerCase()); };
+  $('#picks', sheet).onclick = (e) => { const b = e.target.closest('[data-pick]'); if (b) assignSheet({ person: b.dataset.pick, tenant: a.id }); };
+}
+/** Gives a login access to one more tenant. The admin's own account can be chosen too. */
+function assignSheet({ person = '', tenant = '' }) {
+  const usable = S.accounts.filter((a) => !a.admin || a.own), people = logins();
+  if (!people.length) { toast(tr`There is nobody to assign yet`); return; }
+  const option = (value, label, chosen) => `<option value="${value}" ${value === chosen ? 'selected' : ''}>${esc(label)}</option>`;
+  openSheet(tr`<form>${head(tr`Assign user to a tenant`)}
+    <label class="field">User<select name="id" required><option value="">Choose…</option>${people.map((p) => option(p.id, `${p.username} (${names(p)})`, person)).join('')}</select></label>
+    <label class="field">To tenant<select name="account" required><option value="">Choose…</option>${usable.map((a) => option(a.id, a.name, tenant)).join('')}</select></label>
+    <p class="small soft" id="assignhint" aria-live="polite"></p><p class="error" role="alert"></p><button class="btn" type="submit">Assign</button></form>`);
+  const form = $('form', sheet), chosen = () => [people.find((p) => p.id === $('[name=id]', form).value), usable.find((a) => a.id === $('[name=account]', form).value)];
+  const hint = () => {
+    const [p, to] = chosen(), already = p && to && p.accounts.includes(to);
+    $('[type=submit]', form).disabled = !!already;
+    $('#assignhint', form).textContent = !p || !to ? '' : already ? tr`${p.username} already has access to ${to.name}.`
+      : p.me ? tr`You will be a member of ${to.name} and can choose it after logging in. The people there see you in their list.`
+      : `${to.own ? tr`${p.username} will see and edit your own money.` : tr`${p.username} will see and edit all the money in ${to.name}.`} ${tr`They keep access to ${names(p)} and choose between them after logging in.`}`;
+  };
+  form.onchange = hint; hint();
+  onSubmit(form, async () => { const [p, to] = chosen(); await api('POST', 'assign', { id: p.id, account: to.id }); const message = tr`${p.username} now has access to ${to.name}`; if (to.own) { sheet.close(); await load(); toast(message); } else await backTo(to.id, message); });
+}
+function openTenant(a) {
+  // Members don't need the time-limited way in.
+  if (a.people.some((p) => p.me)) { attempt(async () => { await api('POST', 'tenant', { id: a.id }); location.href = '/'; }); return; }
+  openSheet(tr`<form>${head(tr`Open ${a.name}?`)}<p>You will see and can change their payments, categories and goals, as they do. AI, passwords and people stay off. It ends after an hour or when you go back to admin.</p>
+    <p class="soft">They can see the date you opened their account, under More.</p>${ownPassword}<p class="error" role="alert"></p><button class="btn" type="submit">Open this account</button></form>`);
+  onSubmit($('form', sheet), async (f) => { await api('POST', 'open', { id: a.id, password: f.password }); location.href = '/'; });
 }
 function revertSheet(a) {
   const p = a.last, can = S.stripe?.refunds, total = sum(p.amount, p.currency);
@@ -205,7 +252,7 @@ const payRow = (p, name) => `<tr><td>${esc(shortDate(p.date))}</td>${name ? `<td
 function crm() {
   const list = S.accounts.filter((a) => !a.admin), pays = S.crm.payments;
   const tile = (label, value) => `<div class="card"><span class="soft small">${label}</span><b class="num">${value}</b></div>`;
-  return tr`<h1>CRM</h1><p class="soft">What each tenant pays you and costs you, with your own notes. Tenants’ own payments stay private.</p>
+  return tr`<h1>CRM</h1><p class="soft">What each tenant pays you and costs you, with your own notes. Tenants’ own spending isn’t shown here.</p>
     <div class="admin-tiles">${tile(tr`Received this month`, amounts(received(pays, month())))}${tile(tr`Expected per month`, amounts(monthlyIncome(list)))}${tile(tr`Received in total`, amounts(received(pays)))}${tile(tr`AI cost in total`, dollars(usageOf().cost))}</div>
     <div class="admin-tools"><input type="search" id="find" placeholder="Search by tenant or contact" aria-label="Search by tenant or contact" autocomplete="off" autocapitalize="none" spellcheck="false" value="${esc(S.find)}">
       <div class="chips" role="group" aria-label="Show">${Object.entries(CRM_SHOW).map(([id, [label, test]]) => `<button data-stage="${id}" aria-pressed="${S.stage === id}">${label} <span class="num">${list.filter(test).length}</span></button>`).join('')}</div></div>
@@ -313,6 +360,7 @@ function payments() {
 const wire = {
   tenants() {
     $('#addtenant').onclick = addAccountSheet;
+    $('#assign').onclick = () => assignSheet({});
     // Only the rows are drawn again, so the search field keeps its focus.
     $('#find').oninput = (e) => { S.find = e.target.value; $('.tenant-list tbody').innerHTML = tenantRows(); };
   },

@@ -143,16 +143,9 @@ create table if not exists accounts (
   salary text[],
   created_at timestamptz not null default now()
 );
-alter table users add column if not exists account_id uuid references accounts(id) on delete cascade;
-alter table users add column if not exists owner boolean not null default false;
-insert into accounts (id, name, currency, plan, plan_since, plan_until, stripe_until, ai_opt_in, ai_month, ai_used, ai_blocked, ai_allowance, ai_cap_micros, salary, created_at)
-  select id, username, currency, case when plan='plus' then 'plus' else 'auto' end, plan_since, plan_until, stripe_until, ai_opt_in, ai_month, ai_used, ai_blocked, ai_allowance, ai_cap_micros, salary, created_at
-  from users where account_id is null on conflict (id) do nothing;
--- The copied columns on users are no longer read or written.
-update users set account_id=id, owner=true where account_id is null;
-alter table users alter column account_id set not null;
+alter table users add column if not exists account_id uuid;
+alter table users add column if not exists owner boolean not null default false; -- replaced by members.owner
 create index if not exists users_account on users (account_id);
-create unique index if not exists users_one_owner on users (account_id) where owner;
 alter table categories drop constraint if exists categories_user_id_fkey;
 alter table categories drop constraint if exists categories_account_fkey;
 alter table categories add constraint categories_account_fkey foreign key (user_id) references accounts(id) on delete cascade;
@@ -201,3 +194,32 @@ create table if not exists crm_notes (
   created_at timestamptz not null default now()
 );
 create index if not exists crm_notes_account on crm_notes (account_id, created_at desc);
+-- An admin can open a tenant's account for an hour to help. Each time is recorded, and the tenant sees it under More.
+alter table sessions add column if not exists as_account uuid references accounts(id) on delete set null;
+alter table sessions add column if not exists as_until timestamptz;
+create table if not exists admin_visits (
+  id uuid primary key default gen_random_uuid(),
+  account_id uuid not null references accounts(id) on delete cascade,
+  admin_id uuid references users(id) on delete set null,
+  at timestamptz not null default now()
+);
+create index if not exists admin_visits_account on admin_visits (account_id, at desc);
+-- Who can log in to which tenant. One login can use several; each tenant has one owner.
+create table if not exists members (
+  user_id uuid not null references users(id) on delete cascade,
+  account_id uuid not null references accounts(id) on delete cascade,
+  owner boolean not null default false,
+  primary key (user_id, account_id)
+);
+create index if not exists members_account on members (account_id);
+create unique index if not exists members_one_owner on members (account_id) where owner;
+-- users.account_id is now only the tenant used last, always one the user belongs to. So this also stays right when run again.
+insert into members (user_id, account_id, owner)
+  select u.id, u.account_id, u.owner and not exists (select 1 from members m where m.account_id=u.account_id and m.owner)
+  from users u where u.account_id is not null on conflict do nothing;
+drop index if exists users_one_owner;
+alter table users alter column account_id drop not null;
+alter table users drop constraint if exists users_account_id_fkey;
+alter table users add constraint users_account_id_fkey foreign key (account_id) references accounts(id) on delete set null;
+-- The tenant chosen in this login. Null: not chosen yet.
+alter table sessions add column if not exists account_id uuid references accounts(id) on delete set null;
