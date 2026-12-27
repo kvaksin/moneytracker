@@ -83,6 +83,9 @@ const flag = (id) => `<svg class="flag" viewBox="0 0 18 12" aria-hidden="true">$
 /** Language choice: a menu that shows the flag and name in use. Give `up` where there is no room below it. */
 export const langMenu = (place = '') => `<details class="langs ${place}"><summary>${tr`<span class="hide">Language</span>`}${flag(LANG)}<span>${LANGUAGES[LANG]}</span><span aria-hidden="true">▾</span></summary>
   <div>${Object.entries(LANGUAGES).map(([id, name]) => `<button type="button" data-lang="${id}" lang="${id}" ${id === LANG ? 'aria-current="true"' : ''}>${flag(id)}<span>${name}</span></button>`).join('')}</div></details>`;
+/** Light or dark, kept in this browser by theme.js. */
+export const themeCard = () => { const now = document.documentElement.dataset.theme ?? '';
+  return tr`<section class="card"><h2>Appearance</h2><div class="seg" role="group" aria-label="Appearance">${[['', tr`System`], ['light', tr`Light`], ['dark', tr`Dark`]].map(([id, name]) => `<button type="button" data-theme-choice="${id}" aria-pressed="${id === now}">${name}</button>`).join('')}</div><p class="soft small">System follows your device. The choice is kept on this device only.</p></section>`; };
 const closeMenus = (keep) => document.querySelectorAll('.langs[open]').forEach((m) => { if (!keep || !m.contains(keep)) m.open = false; });
 document.addEventListener('pointerdown', (e) => closeMenus(e.target));
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { const m = document.querySelector('.langs[open]'); if (m) { closeMenus(); m.querySelector('summary').focus(); } } });

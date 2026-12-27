@@ -4,12 +4,20 @@
   --brand: #14463a; --on-brand: #ffffff; --bad: #b3261e;
   --in: #00b894; --out: #f47230; --save: #257de0;
 }
+/* The dark colors are written twice: for devices set to dark, and for people who chose Dark. A test keeps them the same. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme=light]) {
     --bg: #111514; --card: #1a201e; --ink: #eef2f0; --soft: #9caaa5; --line: #2c3532; --fill: #262e2b;
     --brand: #a8e0cd; --on-brand: #0d2a22; --bad: #ff9a90;
     --in: #00a888; --out: #e76624; --save: #338ced;
   }
+}
+:root[data-theme=light] { color-scheme: light; }
+:root[data-theme=dark] {
+  color-scheme: dark;
+  --bg: #111514; --card: #1a201e; --ink: #eef2f0; --soft: #9caaa5; --line: #2c3532; --fill: #262e2b;
+  --brand: #a8e0cd; --on-brand: #0d2a22; --bad: #ff9a90;
+  --in: #00a888; --out: #e76624; --save: #338ced;
 }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
@@ -256,6 +264,7 @@ main.admin { max-width: 1200px; padding-bottom: calc(40px + env(safe-area-inset-
 /* an admin inside a tenant's account */
 .acting { position: sticky; top: 0; z-index: 5; display: flex; gap: 12px; align-items: center; justify-content: center; padding: calc(8px + env(safe-area-inset-top)) 16px 8px; background: var(--card); border-bottom: 2px solid var(--out); font-size: .9375rem; }
 .acting span { max-width: 48ch; overflow-wrap: anywhere; } .acting .btn { flex: none; min-height: 44px; } .acting + main { padding-top: 16px; }
+@media (max-width: 560px) { .acting:has(.btn + .btn) { flex-wrap: wrap; justify-content: flex-start; gap: 8px; } .acting:has(.btn + .btn) span { flex: 1 0 100%; } .acting .btn { padding: 0 12px; font-size: .875rem; } }
 
 /* several accounts in one login */
 .switch { justify-self: start; display: flex; gap: 8px; align-items: center; max-width: 100%; min-height: 44px; padding: 0 14px; }
@@ -282,6 +291,10 @@ textarea { font: inherit; font-size: 16px; color: inherit; width: 100%; padding:
 .langs > div { position: absolute; z-index: 4; top: calc(100% + 6px); left: 0; min-width: 100%; padding: 4px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); box-shadow: 0 8px 24px rgb(0 0 0 / .16); } .langs.up > div { top: auto; bottom: calc(100% + 6px); } .brand .langs > div { left: auto; right: 0; }
 .langs button { width: 100%; } .langs button:hover, .langs [aria-current] { background: var(--fill); } .langs [aria-current] { font-weight: 600; }
 .flag { width: 21px; height: 14px; border-radius: 3px; flex: none; box-shadow: 0 0 0 1px rgb(0 0 0 / .15); }
+
+/* header of the logged-in app */
+.topbar { max-width: 640px; margin: 0 auto; padding: calc(12px + env(safe-area-inset-top)) 16px 0; } .topbar .logo { display: flex; gap: 10px; align-items: center; } .topbar + main { padding-top: 16px; } .acting ~ .topbar { padding-top: 12px; }
+@media (max-width: 480px) { .topbar { gap: 8px; } .topbar .btn { padding: 0 12px; font-size: .875rem; } .topbar .langs summary span:not(.hide, [aria-hidden]) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
 
 /* reports */
 .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; } .key { display: inline-block; width: 16px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
@@ -314,6 +327,7 @@ textarea { font: inherit; font-size: 16px; color: inherit; width: 100%; padding:
   nav.side [aria-current=page] { background: var(--fill); color: var(--ink); font-weight: 600; }
   nav.side > a { margin-top: auto; }
 
+  .topbar { max-width: 1240px; margin: 0 0 0 232px; padding: 20px 40px 0; } .topbar + main.app { padding-top: 12px; }
   main.app { max-width: 1240px; margin: 0 0 0 232px; padding: 28px 40px 48px; gap: 20px; }
   .app .top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; } .app .top .seg { min-width: 180px; } .app .top .btn { min-height: 42px; } .app .top > .grow { flex: 1; }
   .app .month { justify-content: flex-start; gap: 4px; } .app .month h1 { min-width: 9.5em; text-align: center; }

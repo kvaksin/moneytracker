@@ -773,7 +773,7 @@ test('the AI provider is named on the privacy page only', () => {
 
 test('every cookie and browser setting is listed on the privacy page', () => {
   const read = (f) => readFileSync(new URL(f, import.meta.url), 'utf8'), page = read('../public/privacy.html');
-  const used = [...(read('../public/app.js') + read('../public/i18n.js')).matchAll(/localStorage\.setItem\('(\w+)'/g)].map((m) => m[1]);
+  const used = [...(read('../public/app.js') + read('../public/i18n.js') + read('../public/theme.js')).matchAll(/localStorage\.setItem\('(\w+)'/g)].map((m) => m[1]);
   used.push(/`(\w+)=\$\{value\}; Path/.exec(read('../lib/app.js'))[1]);
   for (const name of new Set(used)) assert.equal(page.split(`<td>${name}</td>`).length, 4, name); // English, French and Russian
   assert.ok(read('../lib/app.js').includes('SESSION_DAYS = 180;'));
@@ -1466,4 +1466,15 @@ test('upcoming bills can be changed, hidden and added, and the forecast follows'
   await a('DELETE', 'bills', { merchant: 'landlord' });
   assert.deepEqual(names(await look()).find((b) => b[0] === 'landlord'), ['landlord', '2027-01-02', 90000, false, false]);
   for (const x of [{ amount: 0, date: '2027-01-01' }, { amount: -5, date: '2027-01-01' }, { amount: 5, date: '2026-12-01' }, { amount: 5, date: '2029-01-01' }, { amount: 5 }, { hide: 'x' }]) assert.equal((await put({ merchant: 'x', ...x })).status, 400);
+});
+
+test('light and dark: both sets of dark colors match, and every page applies the choice before drawing', () => {
+  const read = (f) => readFileSync(new URL(`../public/${f}`, import.meta.url), 'utf8'), css = read('style.css');
+  const colors = (start) => { const at = css.indexOf(start); assert.ok(at >= 0, start); return css.slice(at, css.indexOf('}', at)).match(/--[\w-]+: #\w+/g); };
+  assert.deepEqual(colors(':root[data-theme=dark] {'), colors(':root:not([data-theme=light]) {'));
+  assert.deepEqual(colors(':root {').map((c) => c.split(':')[0]), colors(':root[data-theme=dark] {').map((c) => c.split(':')[0]));
+  for (const page of ['index.html', 'admin.html', 'privacy.html']) {
+    const html = read(page), script = html.indexOf('<script src="/theme.js"></script>');
+    assert.ok(script > html.indexOf('name="theme-color"') && script < html.indexOf('</head>'), page);
+  }
 });

@@ -6,7 +6,7 @@ import { findPayments, foundTotals } from './find.js';
 import { afford } from './afford.js';
 import { axis, report } from './report.js';
 import { brandBar, homePage } from './home.js';
-import { $, CURRENCIES, addPersonSheet, api, attempt, caps, esc, head, iso, langMenu, monthName, on, onSubmit, openSheet, personSheet, saveCsv, sheet, shortDate, sum, toast, today } from './ui.js';
+import { $, CURRENCIES, addPersonSheet, api, attempt, caps, esc, head, iso, langMenu, monthName, on, onSubmit, openSheet, personSheet, saveCsv, sheet, shortDate, sum, themeCard, toast, today } from './ui.js';
 
 const app = $('#app');
 const KIND = { expense: tr`Spent`, income: tr`Income`, saving: tr`Put aside` };
@@ -63,12 +63,14 @@ desk.addEventListener('change', () => { if (S.data) render(); });
 function render() {
   if (!S.data) return renderLanding();
   const tab = (id, label) => `<button data-tab="${id}" ${S.tab === id ? 'aria-current="page"' : ''}>${svg(id)}${label}</button>`;
-  app.innerHTML = tr`${S.data.user.acting ? tr`<div class="acting" role="status"><span class="grow">You are in the account of <b>${esc(S.data.user.account)}</b> as administrator.</span><button class="btn" data-leave>Back to admin</button></div>` : ''}${on.demo ? demoBar() : ''}<main class="app" data-screen="${S.tab}">${{ overview, activity, reports, categories, more, importer, chat, ideas }[S.tab]()}</main>
+  app.innerHTML = tr`${S.data.user.acting ? tr`<div class="acting" role="status"><span class="grow">You are in the account of <b>${esc(S.data.user.account)}</b> as administrator.</span><button class="btn" data-leave>Back to admin</button></div>` : ''}${on.demo ? demoBar() : ''}${topBar()}<main class="app" data-screen="${S.tab}">${{ overview, activity, reports, categories, more, importer, chat, ideas }[S.tab]()}</main>
     ${desk.matches ? sideMenu(tab) : tr`<nav class="bar"><div>${tab('overview', tr`Overview`)}${tab('activity', tr`Activity`)}
     <button class="add" data-add aria-label="Add money in or out">${svg('add')}</button>
     ${tab('categories', tr`Categories`)}${tab('more', tr`More`)}</div></nav>`}`;
   wire[S.tab]?.();
 }
+/** On every page of the app. The demo has no login, so there is nothing to log out of. */
+const topBar = () => tr`<header class="topbar brand">${desk.matches ? '' : tr`<span class="logo"><img src="/icon-192.png" alt="">my$$$</span>`}${langMenu()}${on.demo ? '' : tr`<button class="btn quiet" data-logout>Log out</button>`}</header>`;
 const sideMenu = (tab) => tr`<nav class="side" aria-label="Menu"><div class="brand"><img src="/icon-192.png" alt="">my$$$</div>${switcher()}
   <button class="btn" data-add>${svg('add')}<span>Add payment</span></button>
   <div>${tab('overview', tr`Overview`)}${tab('activity', tr`Activity`)}${tab('reports', tr`Reports`)}${tab('categories', tr`Categories`)}${S.data.ai.available ? tab('chat', tr`AI chat`) : ''}${on.demo ? '' : tab('importer', tr`Import Revolut`)}${tab('more', tr`More`)}</div>
@@ -725,7 +727,7 @@ function more() {
       <button class="btn" data-tab="importer">Import statement</button>
       ${S.data.imports.length ? `<div>${S.data.imports.map((b) => tr`<div class="row line"><span class="grow small">${b.n} payments<br><span class="soft">${b.first} to ${b.last}</span></span><button class="link small" data-undo="${b.id}">Remove</button></div>`).join('')}</div>` : ''}</section>
     <section class="card"><h2>On your phone</h2><p class="soft">iPhone: open this page in Safari, tap Share, then Add to Home Screen. Android: open the Chrome menu, then Add to Home screen.</p></section>
-    <section class="card"><h2>Language</h2>${langMenu()}</section>
+    ${themeCard()}
     <section class="card"><h2>Your data</h2><label class="field">Main currency<select id="currency">${[...new Set([u.currency, ...CURRENCIES])].map((c) => `<option ${c === u.currency ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
       <button class="btn quiet" id="export">Download everything as CSV</button></section>
     ${several() ? tr`<section class="card list"><h2>Your accounts</h2>${tenantButtons()}</section>` : ''}
@@ -736,7 +738,7 @@ function more() {
     <section class="card"><h2>Your plan</h2><p>${u.plan === 'plus' ? tr`✨ Plus${u.given ? (u.until ? tr` until ${esc(shortDate(u.until))}` : '') : u.paid ? tr`, paid until ${esc(shortDate(u.paid))}` : ''}` : tr`Free, with ${S.data.ai.left ?? 0} of ${S.data.ai.of ?? 0} AI requests left this month`}</p><button class="btn quiet" data-plans>Compare plans</button>${S.data.pay.subscribed && u.owner ? (S.data.pay.portal ? tr`<a class="btn quiet" href="${esc(S.data.pay.portal)}">Manage or cancel subscription</a><p class="small soft">Opens Stripe. Use the email address you paid with.</p>` : tr`<p class="small soft">To cancel, use the link in your Stripe receipt or ask the administrator.</p>`) : ''}</section>
     <section class="card"><h2>💡 Feature requests</h2><p class="soft">Missing something? Send your idea and see what is planned.</p><button class="btn quiet" data-ideas>Open feature requests</button></section>
     <section class="card"><h2>Account</h2><p class="soft">Signed in as ${esc(u.username)}</p>
-      ${u.acting ? '' : tr`<button class="btn quiet" id="pw">Change password</button>`}<button class="btn quiet" id="logout">Log out</button>
+      ${u.acting ? '' : tr`<button class="btn quiet" id="pw">Change password</button>`}
       <a class="link small" href="/privacy.html${LANG === 'en' ? '' : `#${LANG}`}">Privacy</a>
       ${u.acting ? '' : `<button class="btn danger" id="del">${u.owner ? tr`Delete account` : removal()}</button>`}</section>`;
 }
@@ -988,7 +990,7 @@ function demoFound() {
     <ul>${box(all, tr`payments imported and sorted`)}${box(new Set(bills.map((b) => b.merchant)).size, tr`monthly bills recognised`)}${box(odd.length, tr`unusual payments to check`)}${f && !f.late ? box(esc(shortDate(f.date)), tr`next payday expected`) : ''}</ul></section>`;
 }
 const demoMore = () => tr`<h1>More</h1><section class="card"><h2>In your own account</h2><p class="soft">Import your own statement, share the account with your family, ask the AI and download or delete everything at any time.</p><a class="btn" href="#signup">Create free account</a></section>
-  <section class="card"><h2>Language</h2>${langMenu()}</section>`;
+  ${themeCard()}`;
 
 /* ---------- landing ---------- */
 const HASH = { '#login': 'login', '#signup': 'signup', '#home': null };
@@ -1017,11 +1019,13 @@ function renderLanding() {
 /* ---------- events ---------- */
 app.addEventListener('click', (e) => {
   const b = e.target.closest('button');
+  if (b?.dataset.themeChoice !== undefined) { setTheme(b.dataset.themeChoice); b.parentElement.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', x === b)); return; }
   if (b?.dataset.lang) { if (b.dataset.lang !== LANG) setLang(b.dataset.lang); else b.closest('details').open = false; return; }
   if (!b || !S.data) return;
   const d = b.dataset;
   if ('add' in d) txSheet(null, S.tab === 'activity' && S.filter && catOf(S.filter) ? { kind: catOf(S.filter).kind, category_id: S.filter } : {});
   else if (d.tab) { Object.assign(S, { tab: d.tab, filter: null, find: null, all: null }); render(); scrollTo(0, 0); }
+  else if ('logout' in d) logOut();
   else if ('find' in d) attempt(openFind);
   else if (d.month) attempt(() => setMonth(shift(S.month, +d.month)));
   else if (d.goto) attempt(() => setMonth(d.goto));
@@ -1110,11 +1114,11 @@ const wire = {
     $('#save').onclick = async (e) => { e.target.disabled = true; await attempt(saveImport); e.target.disabled = false; };
   },
   more() {
+    if (on.demo) return;
     $('#currency').onchange = (e) => attempt(async () => { await api('PUT', 'settings', { currency: e.target.value }); S.cur = e.target.value; await refresh(); toast(tr`Saved`); });
     if ($('#pw')) $('#pw').onclick = () => passwordSheet(false);
     if ($('#addperson')) $('#addperson').onclick = () => addPersonSheet(tr`this account`, async (f) => { await api('POST', 'people', f); }, peopleChanged);
     if ($('#del')) $('#del').onclick = () => passwordSheet(true);
-    $('#logout').onclick = logOut;
     $('#export').onclick = () => attempt(async () => {
       const all = await api('GET', 'transactions', null, '?month=all');
       saveCsv('mysss', [[tr`Date`, tr`Type`, tr`Category`, tr`Amount`, tr`Currency`, tr`Note`], ...all.map((t) => [t.date, t.own ? tr`Between own accounts` : KIND[t.kind], catOf(t.category_id)?.name, (t.amount / 100).toFixed(2), t.currency, t.note])]);
@@ -1126,7 +1130,7 @@ document.documentElement.lang = LANG;
 // Only strictly necessary storage is used, so this informs and does not ask for consent.
 if (!localStorage.getItem('notice')) {
   const box = $('#notice');
-  box.innerHTML = tr`<div><p class="small"><b>🍪 Cookies.</b> This app uses one necessary cookie, <b>session</b>: it keeps you logged in, lasts up to 180 days and is set only by this app. Your browser also remembers your language. No tracking, no ads. <a href="/privacy.html${LANG === 'en' ? '#cookies' : `#cookies-${LANG}`}">Details</a></p><button class="btn quiet">Got it</button></div>`;
+  box.innerHTML = tr`<div><p class="small"><b>🍪 Cookies.</b> This app uses one necessary cookie, <b>session</b>: it keeps you logged in, lasts up to 180 days and is set only by this app. Your browser also remembers your language and appearance. No tracking, no ads. <a href="/privacy.html${LANG === 'en' ? '#cookies' : `#cookies-${LANG}`}">Details</a></p><button class="btn quiet">Got it</button></div>`;
   box.hidden = false;
   $('button', box).onclick = () => { localStorage.setItem('notice', '1'); box.remove(); };
 }
