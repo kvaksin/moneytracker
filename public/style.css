@@ -82,6 +82,11 @@ form { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
 .list { padding: 4px 16px; gap: 0; }
 .tx { width: 100%; text-align: left; min-height: 60px; padding: 8px 0; }
 .tx + .tx, .line + .line { border-top: 1px solid var(--line); }
+.catline { padding: 0; min-height: 60px; } .catline > .row { min-height: 60px; text-align: left; min-width: 0; } .icon { width: 44px; height: 44px; flex: none; border-radius: 12px; background: var(--fill); font-size: 1.375rem; line-height: 1; overflow: hidden; }
+.symbols { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 4px; max-height: 264px; overflow-y: auto; } .symbols button { height: 44px; border-radius: 10px; font-size: 1.5rem; line-height: 1; } .symbols [aria-pressed=true] { background: var(--fill); box-shadow: inset 0 0 0 2px var(--brand); }
+.swap { flex: none; font-size: 1.25rem; } .aisymbols { justify-self: start; } .app[data-screen=categories] .aisymbols { grid-column: 1 / -1; }
+.choose { gap: 0; } .choose summary { text-decoration: none; justify-content: center; width: fit-content; list-style: none; } .choose summary::-webkit-details-marker { display: none; } .choose[open] summary { margin-bottom: 12px; }
+@media (hover: hover) { .symbols button:hover, .icon:hover { background: color-mix(in srgb, var(--soft) 25%, transparent); } }
 .tx .emoji { font-size: 1.375rem; width: 32px; }
 .line { padding: 12px 0; min-height: 52px; }
 

@@ -301,7 +301,7 @@ function customerSheet(a) {
 }
 
 /* ---------- AI use ---------- */
-const FEATURES = { chat: tr`💬 Chat`, advice: tr`✨ Advice`, analysis: tr`📊 Analyses`, sort: tr`🪄 Sorting`, scan: tr`📷 Bill scanner`, bills: tr`🔮 Bill predictions` };
+const FEATURES = { chat: tr`💬 Chat`, advice: tr`✨ Advice`, analysis: tr`📊 Analyses`, sort: tr`🪄 Sorting`, scan: tr`📷 Bill scanner`, bills: tr`🔮 Bill predictions`, symbols: tr`🎨 Symbols` };
 const byFeature = (rows) => Object.entries(rows.reduce((o, x) => { const f = (o[x.feature] ??= { requests: 0, tokens: 0, cost: 0 }); f.requests += x.requests; f.tokens += x.tokens; f.cost += x.cost; return o; }, {})).sort((a, b) => b[1].cost - a[1].cost);
 function aiCharts(rows) {
   if (!rows.length) return tr`<p class="small soft">Nothing in the last 30 days.</p>`;

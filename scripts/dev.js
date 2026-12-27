@@ -17,6 +17,7 @@ const sample = (p) => p.image ? { tokens: 0, text: '{"total":18.4,"currency":"EU
     : p.system.includes('improve a personal budget') ? { tokens: 0, text: JSON.stringify({ summary: 'Sample summary from the local server, not a real analysis.', items: p.user.split('\n').slice(2).map((l) => ({ category: l.split(':')[0], title: `Sample title ${l.split(':')[0]}`, text: 'Sample suggestion with a longer explanation of what could be done here.', amount: 0.8 * Number(/\d+/.exec(l.split(':')[1])?.[0] ?? 0) })) }) }
     : p.system.includes('budget app') ? { tokens: 0, text: JSON.stringify({ reply: `Sample answer from the local server to: ${p.user}`, add: /spent/.test(p.user) ? [{ kind: 'expense', amount: 12.5, category: 'Eating out', note: 'Lunch' }] : [] }) }
     : p.system.includes('household bills') ? { tokens: 0, text: JSON.stringify(Object.fromEntries(p.user.split('\n').slice(1).filter((l) => /^\d+ /.test(l)).map((l) => [l.split(' ')[0], { every: /insurance|tax/i.test(l) ? 12 : /energy/i.test(l) ? 1 : /water/i.test(l) ? 3 : 0, why: 'Sample reason' }]))) }
+    : p.system.includes('one emoji') ? { tokens: 0, text: JSON.stringify(Object.fromEntries(p.user.split('\n').map((l, i) => [i + 1, ['🥑', '🍜', '🚲', '🪴', '🧸', '🎻', '🏺', '🧭'][i % 8]]))) }
     : p.user.startsWith('Categories') ? { tokens: 0, text: '{"1":2,"2":1}' } : ({ tokens: 0, text: JSON.stringify({ tips: [{ title: 'Example: trim Groceries', why: 'Sample tip from the local server, not a real analysis.', category: 'Groceries', save: 40 }] }) });
 const handle = createApp(q, {
   secure: false,

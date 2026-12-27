@@ -748,10 +748,10 @@ function txRow(t) {
 
 function categories() {
   const block = (kind, title, hint) => tr`<section class="card"><div><h2>${title}</h2><p class="small soft">${hint}</p></div><div>${cats(kind).map((c) =>
-    `<button class="tx row" data-cat="${c.id}"><span class="emoji">${esc(c.emoji)}</span><span class="grow clip">${esc(c.name)}</span>
-     <span class="soft small num">${c.goal ? (kind === 'saving' ? tr`goal ${money(c.goal, S.data.user.currency)}` : tr`limit ${money(c.goal, S.data.user.currency)}`) : tr`Edit`}</span></button>`).join('')}</div>
+    `<div class="row line catline"><button class="icon" data-icon="${c.id}" aria-label="${tr`Change the symbol of ${esc(c.name)}`}">${esc(c.emoji)}</button><button class="row grow" data-cat="${c.id}"><span class="grow clip">${esc(c.name)}</span>
+     <span class="soft small num">${c.goal ? (kind === 'saving' ? tr`goal ${money(c.goal, S.data.user.currency)}` : tr`limit ${money(c.goal, S.data.user.currency)}`) : tr`Edit`}</span></button></div>`).join('')}</div>
      <button class="btn quiet" data-newcat="${kind}">New</button></section>`;
-  return tr`<h1>Categories</h1>${block('expense', tr`Where money goes`, tr`Set a monthly limit on any of these to see how much is left.`)}
+  return tr`<h1>Categories</h1>${S.data.ai.available ? tr`<button class="btn quiet aisymbols" data-aisymbols>🎨 Choose symbols with AI</button>` : ''}${block('expense', tr`Where money goes`, tr`Tap a symbol to change it, or a name to rename it or set a monthly limit.`)}
     ${block('income', tr`Where money comes from`, tr`Salary, refunds, gifts and so on.`)}${block('saving', tr`Savings goals`, tr`Set a target to see how far you have to go.`)}`;
 }
 
@@ -886,6 +886,62 @@ async function addNew(body) {
 const EMOJI = [['🐶', /pet|dog|cat|vet/], ['👶', /kid|child|baby|school/], ['🎁', /gift|present|birthday/], ['☕', /coffee|cafe/], ['🍺', /beer|bar|drink|alcohol/], ['🚗', /car|auto/], ['⛽', /fuel|petrol|gas/], ['🏠', /home|house|rent|mortgage/], ['💡', /electric|bill|util/], ['📱', /phone|mobile/], ['🌐', /internet|web|hosting/], ['✈️', /travel|trip|holiday|vacation|flight/], ['💇', /hair|beauty|barber/], ['👕', /cloth|shoes|fashion/], ['🏋️', /gym|sport|fitness/], ['📚', /book|course|study|education/], ['💊', /health|doctor|pharm|medic/], ['🛠️', /repair|tool|renov/], ['🎮', /game/], ['🎵', /music/], ['🛡️', /insur/], ['🏦', /bank|loan|tax|debt/], ['🍔', /food|lunch|dinner|restaurant/], ['🛒', /grocer|market/], ['💍', /wedding/], ['💼', /salary|work|job|business/], ['🚬', /smok|cigar|vape/], ['❤️', /charity|donat/],
   ['🐶', /соба|кош|питом|ветерин/], ['👶', /дет|ребен|ребён|школ|садик/], ['🎁', /подар/], ['☕', /кофе/], ['🚗', /машин|авто/], ['⛽', /бензин|топлив/], ['🏠', /дом|квартир|аренд|ипотек/], ['💡', /свет|электр|коммун/], ['📱', /телефон|связь/], ['🌐', /интернет/], ['✈️', /отпуск|путеш|поездк/], ['💇', /красот|парикмах/], ['👕', /одежд|обув/], ['🏋️', /спорт|фитнес/], ['📚', /книг|курс|учеб|учёб|образов/], ['💊', /здоров|врач|лекар|аптек/], ['🛠️', /ремонт/], ['🎮', /игр/], ['🏦', /кредит|налог|долг/], ['🍔', /еда|обед|ужин|ресторан/], ['🛒', /продукт/], ['💼', /зарплат|работ/]];
 const guessEmoji = (name, kind) => EMOJI.find(([, re]) => re.test(name.toLowerCase()))?.[0] ?? { expense: '🏷️', income: '➕', saving: '💰' }[kind];
+// What the picker offers, roughly by theme. Any other one can be typed.
+const SYMBOLS = [...new Intl.Segmenter().segment('🛒🍎🥖🥩🍽️🍕🍔🍣☕🍷🍺🍰🚌🚆🚕🚗⛽🅿️🚲🔧✈️🏨🏖️🧳🏠🔑🛋️💡💧🔥🌐📱📺🎬🎵🎮📚🎓👶🧸🐶🐱🌱🪴💊🩺🦷💪⚽🏊💇💄👕👟🛍️🎁🎉❤️⛪🧾📄⚖️🛡️🏦💳💶💼💻🧑‍💻📈🏆💰🐷☔⭐🏷️➕')].map((x) => x.segment);
+const symbolGrid = (now) => `<div class="symbols" role="group" aria-label="${tr`Symbols`}">${SYMBOLS.map((x) => `<button type="button" data-symbol="${x}" aria-pressed="${x === now}">${x}</button>`).join('')}</div>`;
+/** A button that opens the symbols and puts the chosen one into `input`. */
+const symbolButton = () => tr`<details class="choose"><summary class="btn quiet">Choose a symbol</summary>${symbolGrid('')}</details>`;
+function wireSymbols(box, input) {
+  const menu = $('.choose', box), all = menu.querySelectorAll('[data-symbol]'), mark = () => all.forEach((b) => b.setAttribute('aria-pressed', b.dataset.symbol === input.value));
+  menu.ontoggle = mark;
+  all.forEach((b) => { b.onclick = () => { input.value = b.dataset.symbol; input.dispatchEvent(new Event('input')); menu.open = false; $('summary', menu).focus(); }; });
+}
+/** Opened from the symbol in the list: one tap changes it. */
+function symbolSheet(c) {
+  openSheet(tr`<form>${head(tr`Symbol for ${esc(c.name)}`)}${symbolGrid(c.emoji)}
+    <label class="field">Or type your own<input name="emoji" maxlength="16" required autocomplete="off" value="${esc(c.emoji)}"></label>
+    <p class="error" role="alert"></p><button class="btn" type="submit">Save</button></form>`);
+  const form = $('form', sheet), input = $('[name=emoji]', form);
+  onSubmit(form, async (f) => {
+    await api('PUT', 'categories', { id: c.id, name: storedName(c.name), emoji: f.emoji.trim(), goal: c.goal });
+    sheet.close(); await refresh(); $(`[data-icon="${c.id}"]`)?.focus();
+  });
+  form.querySelectorAll('[data-symbol]').forEach((b) => { b.onclick = () => { input.value = b.dataset.symbol; form.requestSubmit(); }; });
+}
+
+/** The user confirms which category names go to the AI, then which of its symbols to use. */
+function aiSymbols() {
+  const list = [...cats('expense'), ...cats('income'), ...cats('saving')].slice(0, 60);
+  openSheet(tr`<form>${head(tr`Choose symbols with AI`)}
+    <p>These category names will be sent to an external AI service outside the EU. No amounts, payments or details about you.</p>
+    <p class="soft small">Untick any name that is private, such as a person’s name.</p>
+    <div>${list.map((c, i) => `<label class="check"><input type="checkbox" name="s${i}" ${looksLikePerson(c.name.toLowerCase()) ? '' : 'checked'}><span class="clip">${esc(c.emoji)} ${esc(c.name)}</span></label>`).join('')}</div>
+    <p class="error" role="alert"></p><div class="sheetfoot"><button class="btn wide" type="submit"></button></div></form>`);
+  const form = $('form', sheet), btn = $('[type=submit]', form), chosen = () => list.filter((_, i) => form[`s${i}`].checked);
+  const label = () => { const n = chosen().length; btn.textContent = tr`🎨 Send ${n} names`; btn.disabled = !n; };
+  form.onchange = label; label();
+  onSubmit(form, async () => {
+    const ids = chosen().map((c) => c.id);
+    btn.textContent = tr`Choosing symbols…`;
+    try {
+      const found = await api('POST', 'symbols', { ids });
+      if (sheet.contains(form)) symbolResult(found.filter((x) => catOf(x.id) && catOf(x.id).emoji !== x.emoji));
+    } finally { label(); }
+  });
+}
+function symbolResult(found) {
+  if (!found.length) { sheet.close(); toast(tr`Your symbols already fit`); return; }
+  openSheet(tr`<form>${head(tr`Use these symbols?`)}<p class="soft small">Untick the ones you want to keep as they are.</p>
+    <div>${found.map((x, i) => { const c = catOf(x.id); return `<label class="check"><input type="checkbox" name="s${i}" checked><span class="grow clip">${esc(c.name)}</span><span class="swap">${esc(c.emoji)} <span class="soft" aria-hidden="true">→</span> <b>${esc(x.emoji)}</b></span></label>`; }).join('')}</div>
+    <p class="error" role="alert"></p><div class="sheetfoot"><button class="btn wide" type="submit">Save</button></div></form>`);
+  sheet.scrollTop = 0;
+  const form = $('form', sheet);
+  onSubmit(form, async () => {
+    const rows = found.filter((_, i) => form[`s${i}`].checked);
+    if (rows.length) await api('PUT', 'symbols', { rows });
+    sheet.close(); await refresh(); if (rows.length) toast(tr`Symbols changed: ${rows.length}`);
+  });
+}
 
 function ownSheet(t) {
   if (!t.paired) {
@@ -919,7 +975,7 @@ function txSheet(t, preset = {}) {
     form.querySelectorAll('[data-k]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.k === d.kind));
     pick.innerHTML = `<div style="display:grid;gap:10px"><div class="chips">${cats(d.kind).map((c) => `<button type="button" data-c="${c.id}" aria-pressed="${c.id === d.category_id}">${esc(c.emoji)} ${esc(c.name)}</button>`).join('')}
       ${creating ? '' : tr`<button type="button" class="new">+ New</button>`}</div>
-      ${creating ? tr`<div class="newcat"><div class="line1"><input id="ce" aria-label="Emoji" maxlength="16" value="${guessEmoji('', d.kind)}"><input id="cn" aria-label="Name" maxlength="40" placeholder="${d.kind === 'expense' ? tr`Where does it go?` : tr`Name`}" autocomplete="off"><button type="button" class="btn" id="cadd">Add</button></div></div>` : ''}
+      ${creating ? tr`<div class="newcat"><div class="line1"><input id="ce" aria-label="Symbol" maxlength="16" value="${guessEmoji('', d.kind)}"><input id="cn" aria-label="Name" maxlength="40" placeholder="${d.kind === 'expense' ? tr`Where does it go?` : tr`Name`}" autocomplete="off"><button type="button" class="btn" id="cadd">Add</button></div>${symbolButton()}</div>` : ''}
       ${d.kind === 'income' ? '' : `<label class="check"><input type="checkbox" id="back" ${back ? 'checked' : ''}>${d.kind === 'saving' ? tr`Taking money out of savings` : tr`This is a refund`}</label>`}</div>`;
     pick.querySelectorAll('[data-c]').forEach((b) => { b.onclick = () => { d.category_id = d.category_id === b.dataset.c ? null : b.dataset.c; draw(); }; });
     const box = $('#back', pick); if (box) box.onchange = () => { back = box.checked; };
@@ -927,6 +983,7 @@ function txSheet(t, preset = {}) {
     else {
       const name = $('#cn', pick), emoji = $('#ce', pick);
       let touched = false;
+      wireSymbols(pick, emoji);
       emoji.oninput = () => { touched = true; };
       name.oninput = () => { if (!touched) emoji.value = guessEmoji(name.value, d.kind); };
       const add = async () => {
@@ -969,14 +1026,16 @@ function txSheet(t, preset = {}) {
 function catSheet(c, kind = c.kind) {
   const what = { expense: tr`Monthly limit`, saving: tr`Target amount` }[kind];
   openSheet(tr`<form>${head(c ? tr`Edit category` : { expense: tr`New place money goes`, income: tr`New income source`, saving: tr`New savings goal` }[kind])}
-    <div style="display:grid;grid-template-columns:72px minmax(0,1fr);gap:12px"><label class="field">Emoji<input name="emoji" maxlength="16" style="text-align:center" value="${esc(c?.emoji ?? guessEmoji('', kind))}"></label>
+    <div style="display:grid;grid-template-columns:72px minmax(0,1fr);gap:12px"><label class="field">Symbol<input name="emoji" maxlength="16" style="text-align:center" value="${esc(c?.emoji ?? guessEmoji('', kind))}"></label>
     <label class="field">Name<input name="name" maxlength="40" required autocomplete="off" value="${esc(c?.name)}"></label></div>
+    ${symbolButton()}
     ${what ? tr`<label class="field">${what} in ${esc(S.data.user.currency)} (optional)<input name="goal" inputmode="decimal" autocomplete="off" value="${c?.goal ? (c.goal / 100).toFixed(2) : ''}"></label>` : ''}
     <p class="error" role="alert"></p><button class="btn" type="submit">Save</button>${c ? tr`<button type="button" class="btn danger" id="rm">Delete category</button>` : ''}</form>`);
   const form = $('form', sheet);
   // form.name is the form's own attribute, so fields are looked up by selector.
   const name = $('[name=name]', form), emoji = $('[name=emoji]', form);
   let touched = !!c;
+  wireSymbols(form, emoji);
   emoji.oninput = () => { touched = true; };
   name.oninput = () => { if (!touched) emoji.value = guessEmoji(name.value, kind); };
   if (!c) name.focus();
@@ -1114,6 +1173,8 @@ app.addEventListener('click', (e) => {
   }
   else if (d.person) personSheet(S.data.people.find((p) => p.id === d.person), 'people', peopleChanged);
   else if (d.save) txSheet(null, { kind: 'saving', category_id: d.save });
+  else if ('aisymbols' in d) aiSymbols();
+  else if (d.icon) symbolSheet(catOf(d.icon));
   else if (d.cat) catSheet(catOf(d.cat));
   else if (d.newcat) catSheet(null, d.newcat);
   else if (d.ai === 'sort') attempt(sortSaved);

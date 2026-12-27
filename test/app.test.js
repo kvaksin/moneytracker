@@ -1553,3 +1553,31 @@ test('a yearly bill counts as a twelfth in a normal month', () => {
   assert.equal(spend(1).month.spending - spend(0).month.spending, 12000);
   assert.equal(spend(12).billsDue - spend(0).billsDue, 12000); // due before the next salary in full
 });
+
+test('AI symbols: only confirmed names are sent, only emoji come back, nothing changes until saved', async () => {
+  const sent = [];
+  let answer = '{"1":"🥑","2":"<b>x</b>","3":"🚲🚲","9":"🎻"}';
+  const h = createApp(q, { ai: async (p) => { sent.push(p); return { text: answer, tokens: 9 }; } });
+  const person = (ip) => { let cookie = ''; return async (method, route, body = {}) => {
+    const r = await h({ method, route, body: method === 'GET' ? null : body, query: new URLSearchParams(), cookieHeader: cookie, ip, contentType: 'application/json' });
+    if (r.setCookie) cookie = r.setCookie.split(';')[0];
+    return r;
+  }; };
+  const a = person('220'), other = person('221');
+  assert.equal((await a('POST', 'symbols', { ids: [] })).status, 401);
+  await a('POST', 'signup', { username: 'icon.one', password: pw }); await other('POST', 'signup', { username: 'icon.two', password: pw });
+  await a('POST', 'categories', { kind: 'expense', name: 'Lessons Olga', goal: 5000 });
+  const list = async (u = a) => (await u('GET', 'bootstrap')).body.categories, start = await list(), three = start.slice(0, 3).map((c) => c.id), foreign = (await list(other))[0].id;
+  const found = await a('POST', 'symbols', { ids: [...three, foreign] });
+  assert.deepEqual(found.body, [{ id: three[0], emoji: '🥑' }]);
+  assert.equal(sent[0].user, '1 Groceries\n2 Eating out\n3 Transport');
+  assert.doesNotMatch(JSON.stringify(sent), /Olga|icon[.]|5000/);
+  assert.deepEqual(await list(), start);
+  assert.deepEqual((await a('PUT', 'symbols', { rows: [...found.body, { id: foreign, emoji: '🎻' }] })).body, { n: 1 });
+  assert.deepEqual(await list(), start.map((c, i) => (i ? c : { ...c, emoji: '🥑' }))); // names and limits stay
+  assert.notEqual((await list(other))[0].emoji, '🎻');
+  assert.equal((await a('POST', 'symbols', { ids: [foreign] })).status, 400);
+  assert.equal((await a('PUT', 'symbols', { rows: [{ id: three[0], emoji: 'x'.repeat(17) }] })).status, 400);
+  answer = '{"1":"no"}';
+  assert.equal((await a('POST', 'symbols', { ids: three })).status, 502);
+});

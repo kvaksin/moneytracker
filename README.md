@@ -9,7 +9,7 @@ Live: https://mysss.vercel.app
 - **Money in and out:** own categories, monthly limits and savings goals.
 - **Revolut import:** Excel or CSV, read on the device. Duplicates are left out, and transfers between a person's own accounts cancel out.
 - **Forecasts, without AI:** next salary, money free until then, upcoming bills, unusual payments, and "Can I afford it?".
-- **Optional AI:** advice, five budget analyses, chat, sorting of new shops, predictions of yearly and uneven bills, and a bill scanner.
+- **Optional AI:** advice, five budget analyses, chat, sorting of new shops, predictions of yearly and uneven bills, symbols for categories, and a bill scanner.
 - **Shared accounts:** up to 10 people per account, and one login can use several accounts.
 - **Feature requests:** users send ideas, admins approve them.
 - **Admin page (`/admin`):** tenants, plans, people, AI use and cost, payments, a small CRM and feature requests.
@@ -17,7 +17,7 @@ Live: https://mysss.vercel.app
 | | Free | Plus (€3.99 a month or €29 a year) |
 |---|---|---|
 | Everything except AI | Yes | Yes |
-| AI requests | 10 a month in total | Daily limits: 30 chat messages, 15 analyses, 10 advice updates, 5 sorts, 5 bill predictions, 15 scanned bills |
+| AI requests | 10 a month in total | Daily limits: 30 chat messages, 15 analyses, 10 advice updates, 5 sorts, 5 bill predictions, 5 symbol suggestions, 15 scanned bills |
 
 ## Run it on your computer
 
@@ -86,6 +86,7 @@ When an update changes `lib/schema.sql`, run `npm run migrate` before publishing
 - **Stripe:** admins paste payment links at `/admin#payments`. Stripe reports to `/api/stripe` (`checkout.session.completed`, `invoice.paid`, `customer.subscription.deleted`), signed with `STRIPE_WEBHOOK_SECRET` in Vercel. In each payment link, set the page after payment to `https://<your site>/?paid`. Taking back a payment on the tenant's page can also refund it and cancel the subscription when `STRIPE_SECRET_KEY` (a restricted key) is set in Vercel. Refunds made in Stripe itself don't end Plus.
 - **AI tips:** opt-in per user. `lib/insights.js` is the only place that builds what DeepSeek receives, and it holds no personal data. Needs `DEEPSEEK_API_KEY` in Vercel (never in this repository); without it the feature is hidden. AI sorting (`lib/sorting.js`) sends only the shop names the user confirms on screen, never transfers, amounts or dates. The chat and bill scanner (`lib/assistant.js`) store neither conversations nor photos. Daily limits per user: 10 advice updates, 15 analyses, 5 sorts, 30 messages, 15 scans; 300 calls in total, and unchanged numbers reuse the saved tips.
 - **AI bill predictions:** `lib/guess.js` sends the shop names the user ticks, the months they were paid and whether the amount stayed the same. The AI only answers how often each bill returns; the app checks that against the payments and works out the date and amount. Saved in `bill_guesses`; nothing counts in the forecast until the user adds it.
+- **AI symbols:** `lib/symbols.js` sends only the category names the user ticks and accepts only single emoji back. The user confirms before anything changes.
 - **Light and dark:** `public/theme.js` runs before the page is drawn and applies the choice made next to the language menu; without one, the app follows the device.
 - **Languages:** English is written in the code, French lives in `public/fr.js` and Russian in `public/ru.js`. A test fails when a phrase has no translation.
 - **Password safety:** `public/password.js` refuses guessable passwords. Logins are blocked per address after 10 tries in 15 minutes or 30 in a day, and per username after 40 an hour.
