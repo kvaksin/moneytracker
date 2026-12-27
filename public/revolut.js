@@ -148,7 +148,8 @@ export function suggest(item, rules, categories) {
   const out = item.value < 0;
   const named = (kind, name) => categories.find((c) => c.kind === kind && c.name.toLowerCase() === name.toLowerCase())?.id ?? null;
   const rule = rules.get(item.merchant);
-  if (rule && !(out && rule.kind === 'income')) return { kind: rule.kind, category_id: rule.category_id };
+  if (rule?.kind === 'own') return { kind: 'own', category_id: null };
+  if (rule?.category_id && !(out && rule.kind === 'income')) return { kind: rule.kind, category_id: rule.category_id };
   const text = item.description.toLowerCase();
   if (/exchange/.test(item.type)) return { skip: true, kind: out ? 'expense' : 'income', category_id: null };
   if (/^(to|from|transfer to|transfer from)\b.*(pocket|saving|vault|deposit|flexible cash)/.test(text)) {

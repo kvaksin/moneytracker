@@ -7,6 +7,7 @@ create table if not exists users (
   ai_opt_in boolean not null default false,     -- no AI analysis unless the user turns it on
   created_at timestamptz not null default now()
 );
+alter table users add column if not exists is_admin boolean not null default false;
 create table if not exists sessions (
   token_hash text primary key,
   user_id uuid not null references users(id) on delete cascade,
@@ -44,6 +45,16 @@ create table if not exists transactions (
   unique (user_id, import_key)
 );
 create index if not exists transactions_user_date on transactions (user_id, date desc);
+-- Two rows sharing a pair_id are both sides of a move between the user's own accounts.
+-- They are left out of all totals. pair_off records that the user rejected a match.
+alter table transactions add column if not exists pair_id uuid;
+alter table transactions add column if not exists pair_off boolean not null default false;
+-- The user's own money moving in or out (e.g. a card top-up): listed, but in no totals.
+alter table transactions add column if not exists ignored boolean not null default false;
+-- The user classified this payment in the spending check, so it is not asked about again.
+alter table transactions add column if not exists reviewed boolean not null default false;
+-- Paid in cash. Once someone logs these, ATM withdrawals would count the same money twice.
+alter table transactions add column if not exists cash boolean not null default false;
 create table if not exists rules (
   user_id uuid not null references users(id) on delete cascade,
   merchant text not null,
@@ -51,6 +62,18 @@ create table if not exists rules (
   category_id uuid not null,
   primary key (user_id, merchant),
   foreign key (category_id, user_id, kind) references categories (id, user_id, kind) on delete cascade
+);
+-- kind 'own' means "never count this", and has no category. checked: the user has answered the
+-- spending check's question about this merchant.
+alter table rules alter column category_id drop not null;
+alter table rules add column if not exists checked boolean not null default false;
+-- The latest AI tips per user. The fingerprint avoids paying for the same analysis twice.
+create table if not exists insights (
+  user_id uuid primary key references users(id) on delete cascade,
+  fingerprint text not null,
+  tips jsonb not null,
+  tokens int not null,
+  created_at timestamptz not null default now()
 );
 create table if not exists attempts (
   key text not null,

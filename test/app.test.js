@@ -3,7 +3,17 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { localDb } from '../lib/testdb.js';
 import { createApp } from '../lib/app.js';
-import { anonymousTotals } from '../lib/insights.js';
+import { buildPrompt, readTips } from '../lib/insights.js';
+import { canSend, looksLikePerson } from '../public/names.js';
+import { sortPrompt, readSort } from '../lib/sorting.js';
+import { findFixes, findHabits, checkMonth, monthBefore } from '../lib/checkup.js';
+import { scrub, chatPrompt, readChat, scanPrompt, readScan } from '../lib/assistant.js';
+import { readFileSync } from 'node:fs';
+import { strength } from '../public/password.js';
+import { RU } from '../public/ru.js';
+import { eachPhrase, withHoles, storedName } from '../public/i18n.js';
+import { templates } from './templates.js';
+import { deepseek } from '../lib/deepseek.js';
 import { parseCsv, readStatement, suggest, toCents, storedAmount } from '../public/revolut.js';
 
 const q = await localDb();
@@ -66,6 +76,19 @@ test('sessions, passwords, limits and account deletion', async () => {
   for (let i = 0; i < 11; i++) codes.push((await x('POST', 'login', { username: 'dave', password: 'wrong' })).status);
   assert.equal(codes[0], 401);
   assert.equal(codes[10], 429);
+  // Logging into an account of one's own does not reset the counter for that address.
+  const y = client('attacker');
+  await client('elsewhere')('POST', 'signup', { username: 'mallory', password: pw });
+  const tries = [];
+  for (let i = 0; i < 12; i++) {
+    tries.push((await y('POST', 'login', { username: 'dave', password: 'wrong' })).status);
+    await y('POST', 'login', { username: 'mallory', password: pw });
+  }
+  assert.equal(tries.at(-1), 429);
+  // Slow guessing is stopped for the day, even when the 15-minute window has passed.
+  await q(`insert into attempts select 'login:slow', now() - interval '2 hours' from generate_series(1, 30)`);
+  assert.match((await client('slow')('POST', 'login', { username: 'mallory', password: pw })).body.error, /24 hours/);
+  for (const weak of ['Password123!', 'dave-1234', 'aaaaaaaaaa1']) assert.equal((await d('PUT', 'password', { current: 'another-pass-2', next: weak })).status, 400);
   assert.equal((await d('DELETE', 'account', { password: 'another-pass-2' })).status, 200);
   assert.equal((await q(`select 1 from users where username='dave'`)).length, 0);
 });
@@ -98,8 +121,8 @@ test('Revolut statement: parse, suggest, import twice, learn', async () => {
     ['expense/Groceries', 'expense/Groceries', 'expense/Shopping', 'income/Salary', 'expense/Cash', 'saving/Rainy day', 'skip', 'expense/']);
   const rows = items.flatMap((i, n) => s[n].skip ? [] : [{ kind: s[n].kind, category_id: s[n].category_id, amount: storedAmount(s[n].kind, i.value), currency: i.currency, date: i.date, note: i.description, merchant: i.merchant, key: i.key }]);
   const batch = randomUUID();
-  assert.deepEqual((await e('POST', 'import', { batch, rows })).body, { added: 7, skipped: 0 });
-  assert.deepEqual((await e('POST', 'import', { batch: randomUUID(), rows })).body, { added: 0, skipped: 7 });
+  assert.deepEqual((await e('POST', 'import', { batch, rows })).body, { added: 7, skipped: 0, paired: 0 });
+  assert.deepEqual((await e('POST', 'import', { batch: randomUUID(), rows })).body, { added: 0, skipped: 7, paired: 0 });
   const sum = (k) => all.filter((t) => t.kind === k).reduce((n, t) => n + t.amount, 0);
   const all = (await e('GET', 'transactions', null, 'month=2026-11')).body;
   assert.equal(sum('expense'), 2050 * 2 - 1500 + 10150 + 700);
@@ -124,11 +147,367 @@ test('translated headings and number formats', () => {
   assert.deepEqual(['-12.50', '1,234.50', '1.234,50', '12,5', '1,234', '7', ''].map(toCents), [-1250, 123450, 123450, 1250, 123400, 700, 0]);
 });
 
-test('AI payload holds no personal data', () => {
+test('AI prompt is small and holds no personal data', () => {
   const cats = [{ id: 'secret-id', kind: 'expense', name: 'Groceries' }, { id: 'b', kind: 'expense', name: 'Loan to John Smith' }, { id: 'c', kind: 'saving', name: 'Anna wedding' }];
-  const totals = [...cats, { id: null, kind: 'expense' }].map((c) => ({ month: '2026-11', currency: 'EUR', kind: c.kind, category_id: c.id, sum: 1000, n: 2, note: 'John', username: 'kv' }));
-  const out = anonymousTotals(cats, totals);
-  assert.deepEqual(out.map((o) => o.category), ['Groceries', 'Custom expense 1', 'Custom saving 1', 'Uncategorised']);
-  assert.doesNotMatch(JSON.stringify(out), /john|smith|anna|kv|secret/i);
-  assert.deepEqual(Object.keys(out[0]), ['month', 'type', 'category', 'currency', 'amount', 'payments']);
+  const totals = [...cats, { id: null, kind: 'expense' }].map((c) => ({ month: '2026-11', currency: 'EUR', kind: c.kind, category_id: c.id, sum: 123456, n: 2, note: 'John', username: 'kv' }));
+  const { user } = buildPrompt(cats, totals, 'EUR', '2026-12-27');
+  assert.equal(user, 'EUR, day 27 of last month\nSAVED: 0 1235 0\nGroceries: 0 1235 0\nCustom expense 1: 0 1235 0\nUncategorised: 0 1235 0');
+  assert.match(buildPrompt(cats, [{ ...totals[0], month: '2026-12', n: 39 }], 'EUR', '2026-12-27').user, /Groceries: 0 0 1235 x39$/);
+  assert.equal(buildPrompt(cats, [], 'EUR', '2026-12-27'), null);
+  const many = Array.from({ length: 60 }, (_, i) => ({ id: `${i}`, kind: 'expense', name: `Private ${i}` }));
+  const big = buildPrompt(many, many.map((c) => ({ month: '2026-12', currency: 'EUR', kind: 'expense', category_id: c.id, sum: 1e6 })), 'EUR', '2026-12-27');
+  assert.ok(big.user.length + big.system.length < 1500);
+  assert.doesNotMatch(big.user, /Private/);
+  const tips = readTips('{"tips":[{"title":"Cut Custom expense 1","why":"x","save":50},{"title":"","save":1},{"title":"b","save":"9"}]}', cats);
+  assert.deepEqual(tips, [{ title: 'Cut Loan to John Smith', why: 'x', save: 50 }, { title: 'b', why: '', save: null }]);
+  for (const junk of ['', '   ', '[]', '{"tips":"x"}']) assert.equal(readTips(junk, cats), null);
+});
+
+test('AI tips: opt-in, cached, limited', async () => {
+  const sent = [];
+  let reply = '{"tips":[{"title":"Cut Groceries","why":"x","save":5}]}';
+  const h = createApp(q, { ai: async (p) => { sent.push(p); return { text: reply, tokens: 400 }; } });
+  let cookie = '';
+  const u = async (method, route, body = {}) => {
+    const r = await h({ method, route, body: method === 'GET' ? null : body, query: new URLSearchParams(), cookieHeader: cookie, ip: '10', contentType: 'application/json' });
+    if (r.setCookie) cookie = r.setCookie.split(';')[0];
+    return r;
+  };
+  const get = async () => (await u('POST', 'tips', { today: '2026-12-27' }));
+  await u('POST', 'signup', { username: 'hugo.private', password: pw });
+  await u('POST', 'transactions', tx({ note: 'Secret Shop' }));
+  assert.equal((await get()).status, 403);
+  await u('PUT', 'ai', { on: true });
+  assert.deepEqual((await get()).body, { fresh: true });
+  assert.deepEqual((await get()).body, { fresh: false });
+  assert.equal(sent.length, 1);
+  assert.doesNotMatch(JSON.stringify(sent), /hugo|secret/i);
+  assert.equal((await u('GET', 'bootstrap')).body.ai.tips[0].save, 5);
+  reply = '   ';
+  const codes = [];
+  for (let i = 0; i < 3; i++) { await u('POST', 'transactions', tx({ amount: 100000 })); codes.push((await get()).status); }
+  assert.deepEqual(codes, [502, 502, 429]);
+  assert.equal(sent.length, 3);
+  await u('PUT', 'ai', { on: false });
+  assert.equal((await u('GET', 'bootstrap')).body.ai.tips, undefined);
+});
+
+test('DeepSeek request turns thinking off and caps output', async () => {
+  assert.equal(deepseek(undefined), null);
+  let req;
+  const ask = deepseek('test-key', async (url, o) => { req = { url, ...o, body: JSON.parse(o.body) }; return Response.json({ choices: [{ message: { content: 'hi' } }], usage: { total_tokens: 7 } }); });
+  assert.deepEqual(await ask({ system: 's', user: 'u' }), { text: 'hi', tokens: 7 });
+  assert.equal(req.body.thinking.type, 'disabled');
+  assert.equal(req.body.max_tokens, 500);
+  await ask({ system: 's', user: 'u', image: 'abc', history: [{ role: 'user', content: 'h' }] });
+  assert.equal(req.body.messages[2].content[1].image_url.url, 'data:image/jpeg;base64,abc');
+  await assert.rejects(deepseek('k', async () => new Response('', { status: 402 }))({}), /402/);
+});
+
+test('transfers between own accounts cancel out', async () => {
+  const f = client('8');
+  await f('POST', 'signup', { username: 'fay', password: pw });
+  const row = (at, note, value) => ({ kind: value < 0 ? 'expense' : 'income', amount: Math.abs(value), currency: 'EUR', date: at.slice(0, 10), note, merchant: note.toLowerCase(), key: `${at}|${note}|${value}|EUR|Current|0` });
+  const imp = async (rows) => { const batch = randomUUID(); return { batch, ...(await f('POST', 'import', { batch, rows })).body }; };
+  const sums = async () => Object.fromEntries((await f('GET', 'bootstrap')).body.totals.map((t) => [t.kind, t.sum]));
+  const mine = [
+    row('2026-12-01 10:00:00', 'Transfer to Ann Lee & Bob Ray', -8000),
+    row('2026-12-02 10:00:00', 'Transfer from Ann Lee & Bob Ray', 3000),
+    row('2026-12-03 10:00:00', 'Transfer to Ann Lee & Bob Ray', -500), // other side has a different amount
+    row('2026-12-04 10:00:00', 'Transfer from Tom Lee', 1000),          // relative, same surname
+    row('2026-12-05 10:00:00', 'Lidl', -700),
+  ];
+  const joint = [
+    row('2026-12-01 10:00:02', 'Transfer from Ann Lee', 8000),
+    row('2026-12-02 10:00:00', 'Transfer to Ann Lee', -3000),
+    row('2026-12-03 10:00:00', 'Transfer from Ann Lee', 600),
+    row('2026-12-04 10:00:00', 'Transfer to Ann Lee', -1000),
+    row('2026-12-05 10:00:00', 'Shop refund', 700),
+  ];
+  assert.equal((await imp(mine)).paired, 0);
+  const second = await imp(joint);
+  assert.equal(second.paired, 2);
+  assert.deepEqual(await sums(), { expense: 500 + 700 + 1000, income: 1000 + 600 + 700 });
+  const list = async () => (await f('GET', 'transactions', null, 'month=all')).body;
+  assert.equal((await list()).filter((t) => t.own).length, 4);
+
+  // Deleting one side makes the other count again; undoing the delete cancels them again.
+  const side = (await list()).find((t) => t.own && t.amount === 8000 && t.kind === 'income');
+  await f('DELETE', 'transactions', { id: side.id });
+  assert.equal((await sums()).expense, 10200);
+  await f('DELETE', 'transactions', { id: side.id, restore: true });
+  assert.equal((await sums()).expense, 2200);
+
+  // A rejected match counts, and stays rejected after later imports. Other users cannot touch it.
+  const g = client('9');
+  await g('POST', 'signup', { username: 'gus', password: pw });
+  await g('DELETE', 'pair', { id: side.id });
+  assert.equal((await sums()).expense, 2200);
+  await f('DELETE', 'pair', { id: side.id });
+  await imp([row('2026-12-09 10:00:00', 'Bakery', -100)]);
+  assert.equal((await sums()).expense, 10300);
+
+  // Removing one whole statement releases the remaining side.
+  await f('DELETE', 'import', { id: second.batch });
+  assert.equal((await list()).filter((t) => t.own).length, 0);
+});
+
+test('admin manages users, regular users cannot', async () => {
+  const a = client('20'), u = client('21'), n = client('22');
+  await a('POST', 'signup', { username: 'boss', password: pw });
+  await u('POST', 'signup', { username: 'regular', password: pw, is_admin: true });
+  const uid = (await q(`select id from users where username='regular'`))[0].id;
+  const aid = (await q(`select id from users where username='boss'`))[0].id;
+  for (const c of [a, u]) {
+    for (const m of ['GET', 'POST', 'PUT', 'DELETE']) assert.equal((await c(m, 'users', { id: uid, username: 'sneaky', password: pw })).status, 403);
+  }
+  assert.equal((await n('GET', 'users')).status, 401);
+  await q(`update users set is_admin=true where username='boss'`);
+
+  assert.equal((await a('POST', 'users', { username: 'Newbie', password: 'short' })).status, 400);
+  assert.equal((await a('POST', 'users', { username: 'Newbie', password: 'first-pass-1' })).status, 200);
+  assert.equal((await a('POST', 'users', { username: 'newbie', password: 'first-pass-1' })).status, 409);
+  assert.equal((await n('POST', 'login', { username: 'newbie', password: 'first-pass-1' })).status, 200);
+  const boot = (await n('GET', 'bootstrap')).body;
+  assert.equal(boot.user.admin, false);
+  assert.equal(boot.categories.length, 15);
+  const list = (await a('GET', 'users')).body, nid = list.find((x) => x.username === 'newbie').id;
+  assert.deepEqual(Object.keys(list[0]).sort(), ['admin', 'created', 'id', 'username']);
+
+  assert.equal((await a('PUT', 'users', { id: nid, password: 'second-pass-2' })).status, 200);
+  assert.equal((await n('GET', 'bootstrap')).status, 401);
+  assert.equal((await n('POST', 'login', { username: 'newbie', password: 'first-pass-1' })).status, 401);
+  assert.equal((await n('POST', 'login', { username: 'newbie', password: 'second-pass-2' })).status, 200);
+
+  assert.equal((await a('PUT', 'users', { id: aid, password: 'whatever-9' })).status, 403);
+  assert.equal((await a('DELETE', 'users', { id: aid, password: pw })).status, 403);
+  assert.equal((await a('DELETE', 'users', { id: nid, password: 'wrong-one' })).status, 403);
+  assert.equal((await a('DELETE', 'users', { id: nid, password: pw })).status, 200);
+  assert.equal((await n('GET', 'bootstrap')).status, 401);
+});
+
+test('AI sorting never offers people, and accepts only known categories', () => {
+  for (const m of ['to maria testova', 'transfer to peter q', 'payment from x', 'top-up by', 'apple pay deposit by', 'a@b.com', '', null]) assert.equal(canSend(m), false, m);
+  for (const m of ['lidl', 'autogrill', 'tomato bar', 'total energies']) assert.equal(canSend(m), true, m);
+  for (const m of ['nikolas example', 'sample dr ssa alessandra', 'anastasia di sample']) assert.equal(looksLikePerson(m), true, m);
+  for (const m of ['corner fruit', 'librairie exemple', 'maison exemple']) assert.equal(looksLikePerson(m), false, m);
+  const cats = [{ id: 'a', kind: 'expense', name: 'Groceries' }, { id: 'x', kind: 'expense', name: 'Loan to John' }, { id: 'b', kind: 'expense', name: 'Fun' }, { id: 'c', kind: 'income', name: 'Salary' }];
+  const { prompt, offered } = sortPrompt(['lidl', 'cinema'], cats);
+  assert.equal(prompt.user, 'Categories\n1 Groceries\n2 Fun\nShops\n1 lidl\n2 cinema');
+  assert.deepEqual(readSort('{"1":1,"2":2}', ['lidl', 'cinema'], offered).map((r) => r.category_id), ['a', 'b']);
+  assert.deepEqual(readSort('{"1":99,"2":"zz","3":1}', ['lidl', 'cinema'], offered).map((r) => r.category_id), [null, null]);
+  for (const junk of ['', '[]', 'null', 'x']) assert.equal(readSort(junk, ['a'], offered), null);
+});
+
+test('AI sorting sends only confirmed shops and saves only on request', async () => {
+  const sent = [];
+  const h = createApp(q, { ai: async (p) => { sent.push(p); return { text: '{"1":1}', tokens: 9 }; } });
+  let cookie = '';
+  const u = async (method, route, body = {}) => {
+    const r = await h({ method, route, body: method === 'GET' ? null : body, query: new URLSearchParams('month=all'), cookieHeader: cookie, ip: '30', contentType: 'application/json' });
+    if (r.setCookie) cookie = r.setCookie.split(';')[0];
+    return r;
+  };
+  await u('POST', 'signup', { username: 'ivy', password: pw });
+  const rows = ['Corner Fruit', 'Corner Fruit', 'Nikolas Example', 'To Maria Testova'].map((note, i) => ({ ...tx({ note, amount: 7777 }), merchant: note.toLowerCase(), key: `k${i}` }));
+  await u('POST', 'import', { batch: randomUUID(), rows });
+  assert.deepEqual((await u('GET', 'sort')).body, [{ merchant: 'corner fruit', n: 2, person: false }, { merchant: 'nikolas example', n: 1, person: true }]);
+  const found = (await u('POST', 'sort', { merchants: ['corner fruit', 'to maria testova', 'made up'] })).body;
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].user, /corner fruit/);
+  assert.doesNotMatch(JSON.stringify(sent), /maria|nikolas|made up|7777|77[.]77|2026|ivy/i);
+  assert.ok((await u('GET', 'transactions')).body.every((t) => t.category_id === null));
+  assert.deepEqual((await u('PUT', 'sort', { rows: found })).body, { sorted: 2 });
+  assert.equal((await u('GET', 'bootstrap')).body.rules.length, 1);
+  const foreign = (await q(`select c.id from categories c join users x on x.id=c.user_id where x.username='bob' and c.kind='expense' limit 1`))[0].id;
+  assert.equal((await u('PUT', 'sort', { rows: [{ merchant: 'x', category_id: foreign }] })).status, 400);
+  assert.equal((await u('POST', 'sort', { merchants: ['to maria testova'] })).status, 400);
+  assert.equal(sent.length, 1);
+});
+
+test('spending check finds own money, savings and habits', () => {
+  assert.deepEqual(['2026-12-27', '2026-12-05', '2026-01-03'].map(checkMonth), ['2026-12', '2026-11', '2025-12']);
+  assert.equal(monthBefore('2026-01'), '2025-12');
+  const m = (merchant, out, kind = out ? 'expense' : 'income', checked = false) => ({ merchant, out, kind, n: 1, sum: 1, checked });
+  const paired = ['transfer to ann lee & bob ray', 'transfer from ann lee'];
+  const found = findFixes([m('apple pay deposit by', false), m('transfer from lee, ann', false), m('to ann lee', true), m('to robo portfolio', true),
+    m('payment from bob ray', false), m('transfer from bob ray', false), m('transfer from tom lee', false), m('payment from acme', false), m('top up by', false, 'income', true)], paired);
+  assert.deepEqual(found.map((f) => `${f.merchant}:${f.action}`), ['apple pay deposit by:own', 'transfer from lee, ann:own', 'to ann lee:own', 'to robo portfolio:saving']);
+  assert.equal(findFixes([m('to ann lee', true)], []).length, 0);
+  const row = (category_id, month, n, sum, merchant = 's') => ({ category_id, month, n, sum, merchant });
+  const habits = findHabits([row('shop', '2026-12', 40, 95880), row('shop', '2026-11', 8, 13228), row('food', '2026-12', 39, 71800), row('food', '2026-11', 45, 67020),
+    row('rent', '2026-12', 1, 172102), row(null, '2026-12', 70, 90000), row('has', '2026-12', 9, 50000), row('tiny', '2026-12', 9, 900)], '2026-12', new Set(['has']));
+  assert.deepEqual(habits.map((h) => [h.category_id, h.limit]), [['shop', 55000], ['food', 61000]]);
+});
+
+test('own money and savings leave the totals, and future imports follow', async () => {
+  const j = client('40'), k = client('41');
+  await j('POST', 'signup', { username: 'joan', password: pw });
+  await k('POST', 'signup', { username: 'kit', password: pw });
+  let n = 0;
+  const row = (note, value, extra) => ({ kind: value < 0 ? 'expense' : 'income', amount: Math.abs(value), currency: 'EUR', date: '2026-12-10', note, merchant: note.toLowerCase(), key: `2026-12-10 10:00:00|${n++}`, ...extra });
+  const rows = [row('Top-up by', 5000), row('Top-up by', 7000), row('To Robo portfolio', -300), row('To Robo portfolio', -200), row('Acme', 90000), row('Lidl', -1000), row('Lidl', 400)];
+  for (const c of [j, k]) await c('POST', 'import', { batch: randomUUID(), rows });
+  const sums = async (c = j) => (await c('GET', 'bootstrap')).body.totals.reduce((o, t) => ({ ...o, [t.kind]: (o[t.kind] ?? 0) + t.sum }), {});
+  const check = async () => (await j('GET', 'checkup', null, 'today=2026-12-27')).body;
+  const before = await sums();
+  assert.deepEqual(before, { income: 90000 + 12000 + 400, expense: 1500 });
+  assert.deepEqual((await check()).fixes.map((f) => [f.merchant, f.action, f.n]), [['top-up by', 'own', 2], ['to robo portfolio', 'saving', 2]]);
+  assert.equal((await j('PUT', 'checkup', { merchant: 'top-up by', out: false, action: 'own' })).body.n, 2);
+  assert.equal((await j('PUT', 'checkup', { merchant: 'to robo portfolio', out: true, action: 'saving' })).body.n, 2);
+  assert.deepEqual(await sums(), { income: 90400, expense: 1000, saving: 500 });
+  assert.deepEqual((await check()).fixes, []);
+  assert.deepEqual(await sums(k), before);
+
+  // The answer becomes a rule that the import screen follows.
+  const boot = (await j('GET', 'bootstrap')).body, rules = new Map(boot.rules.map((r) => [r.merchant, r]));
+  assert.equal(suggest({ value: 5000, merchant: 'top-up by', description: 'Top-up by', type: 'topup' }, rules, boot.categories).kind, 'own');
+  assert.equal(suggest({ value: -100, merchant: 'to robo portfolio', description: 'To Robo portfolio', type: 'transfer' }, rules, boot.categories).kind, 'saving');
+  await j('POST', 'import', { batch: randomUUID(), rows: [row('Top-up by', 9900, { own: true })] });
+  assert.equal((await sums()).income, 90400);
+
+  // Counting again, one direction only: the Lidl refund is untouched by a change to Lidl spending.
+  const list = async () => (await j('GET', 'transactions', null, 'month=all')).body;
+  const top = (await list()).find((t) => t.own);
+  assert.equal((await k('PUT', 'own', { id: top.id, own: false, all: true })).status, 404);
+  assert.equal((await j('PUT', 'own', { id: top.id, own: false, all: true })).body.n, 3);
+  assert.equal((await sums()).income, 90400 + 21900);
+  const lidl = (await list()).find((t) => t.note === 'Lidl' && t.kind === 'expense');
+  await j('PUT', 'transactions', { ...lidl, kind: 'saving', category_id: null, all: true });
+  assert.deepEqual(await sums(), { income: 112300, saving: 1500 });
+
+  // "It's income" is remembered and nothing changes.
+  assert.equal((await check()).fixes.length, 1);
+  await j('PUT', 'checkup', { merchant: 'top-up by', out: false, action: 'ok' });
+  assert.equal((await check()).fixes.length, 0);
+  assert.equal((await sums()).income, 112300);
+});
+
+test('chat text is scrubbed and the prompt stays small', () => {
+  const cats = [{ id: 'g', kind: 'expense', name: 'Groceries', goal: 61000 }, { id: 'j', kind: 'expense', name: 'Loan John Smith' }];
+  const s = (x) => scrub(x, 'joan', cats);
+  assert.equal(s('mail joan@x.com or call +32 470 12 34 56'), 'mail [email] or call [number]');
+  assert.equal(s('pay BE68 5390 0754 7034 from Joan'), 'pay [account] from [me]');
+  assert.equal(s('GB29 NWBK 6016 1331 9268 19 is mine'), '[account] is mine');
+  assert.equal(s('card 4111 1111 1111 1111, spent 1250.50 on 2026-12-24'), 'card [number], spent 1250.50 on 2026-12-24');
+  assert.equal(s('is my loan john smith too high vs groceries?'), 'is my Custom expense 1 too high vs groceries?');
+  const p = chatPrompt({ message: 'x'.repeat(5000), history: Array(20).fill({ role: 'user', text: 'Loan John Smith '.repeat(100) }), username: 'joan', categories: cats,
+    totals: [{ month: '2026-12', currency: 'EUR', kind: 'expense', category_id: 'j', sum: 5000, n: 2 }], currency: 'EUR', today: '2026-12-27' });
+  assert.equal(p.history.length, 4);
+  assert.ok(JSON.stringify(p).length < 4500);
+  assert.doesNotMatch(JSON.stringify(p), /john|smith|joan/i);
+  assert.match(p.system, /Monthly limits: Groceries 610/);
+  const r = readChat('{"reply":"Cut Custom expense 1","add":[{"kind":"expense","amount":12.5,"category":"groceries","note":"x","date":"2030-01-01"},{"kind":"hack","amount":1},{"kind":"expense","amount":-0}]}', cats, '2026-12-27');
+  assert.deepEqual(r, { reply: 'Cut Loan John Smith', add: [{ kind: 'expense', amount: 1250, category_id: 'g', note: 'x', date: '2026-12-27' }] });
+  for (const junk of ['', '  ', 'null', '{}', '{"reply":5}']) assert.equal(readChat(junk, cats, '2026-12-27'), null);
+  assert.deepEqual(readScan('{"total":18.4,"currency":"EUR","date":"2026-12-20","shop":"Bakery","category":"Groceries"}', cats, '2026-12-27', 'EUR'),
+    { amount: 1840, currency: 'EUR', date: '2026-12-20', note: 'Bakery', category_id: 'g' });
+  assert.equal(readScan('{"total":null}', cats, '2026-12-27', 'EUR').amount, 0);
+  assert.ok(!scanPrompt('x').system.includes('John'));
+});
+
+test('chat needs opt-in, proposes without saving; scanner validates; cash fixes withdrawals', async () => {
+  const sent = [];
+  let reply = '{"reply":"Yes","add":[{"kind":"expense","amount":12,"category":"Eating out","note":"Lunch"}]}';
+  const h = createApp(q, { ai: async (p) => { sent.push(p); return { text: reply, tokens: 1 }; } });
+  let cookie = '';
+  const u = async (method, route, body = {}, query = 'month=all') => {
+    const r = await h({ method, route, body: method === 'GET' ? null : body, query: new URLSearchParams(query), cookieHeader: cookie, ip: '50', contentType: 'application/json' });
+    if (r.setCookie) cookie = r.setCookie.split(';')[0];
+    return r;
+  };
+  const today = '2026-12-27', say = (message) => u('POST', 'chat', { message, today });
+  await u('POST', 'signup', { username: 'lena', password: pw });
+  assert.equal((await say('hi')).status, 403);
+  await u('PUT', 'ai', { on: true });
+  const r = (await say('spent 12 on lunch, I am lena')).body;
+  assert.equal(r.add[0].amount, 1200);
+  assert.ok(r.add[0].category_id);
+  assert.doesNotMatch(JSON.stringify(sent), /lena/);
+  assert.equal((await u('GET', 'transactions')).body.length, 0);
+
+  assert.equal((await u('POST', 'scan', { image: '<svg>', today })).status, 400);
+  assert.equal(sent.length, 1);
+  reply = '{"total":18.4,"shop":"Bakery","category":"Groceries"}';
+  const bill = (await u('POST', 'scan', { image: '/9j/AAAA', today })).body;
+  assert.equal(bill.amount, 1840);
+  assert.equal(sent[1].image, '/9j/AAAA');
+  reply = '{"total":null}';
+  assert.equal((await u('POST', 'scan', { image: '/9j/AAAA', today })).status, 422);
+
+  const atm = { kind: 'expense', amount: 5000, currency: 'EUR', date: '2026-12-10', note: 'Cash withdrawal at X', merchant: 'cash withdrawal at x', key: 'atm' };
+  await u('POST', 'import', { batch: randomUUID(), rows: [atm] });
+  const fixes = async () => (await u('GET', 'checkup', {}, `today=${today}`)).body.fixes;
+  assert.equal((await fixes()).length, 0);
+  await u('POST', 'transactions', { ...bill, kind: 'expense', cash: true });
+  assert.deepEqual((await fixes()).map((f) => [f.action, f.cash]), [['own', true]]);
+  reply = '{"reply":"ok"}';
+  let last;
+  for (let i = 0; i < 30; i++) last = await say('hi');
+  assert.equal(last.status, 429);
+});
+
+test('password strength', () => {
+  for (const p of ['short', '12345678', '1234567890', 'qwertyuiop', 'Password123!', 'P@ssw0rd', 'sunshine', 'aaaaaaaaaa', 'kvaksin2026', 'пароль123']) assert.equal(strength(p, 'kvaksin'), 0, p);
+  for (const p of ['Xq7)(b2k', 'local-test-1', 'river lamp cactus']) assert.ok(strength(p, 'kvaksin') >= 1, p);
+  assert.equal(strength('river-Lamp-cactus-42'), 3);
+});
+
+test('every phrase has a Russian translation', () => {
+  const read = (f) => readFileSync(new URL(f, import.meta.url), 'utf8'), missing = new Set(), app = read('../public/app.js');
+  const need = (k) => { if (!RU[k] && !['Moneytrail', 'Revolut'].includes(k)) missing.add(k); };
+  const plainText = /^(\/api|\?|&#|moneytrail-|[mc]\{0\}$|(expense|saving):|.*T12:00$)/;
+  for (const t of templates(app)) eachPhrase(withHoles(t.parts), (k) => { if (t.tag) need(k); else if (!plainText.test(k)) missing.add(`untagged: ${k}`); });
+  const server = read('../lib/app.js');
+  for (const [, m] of server.matchAll(/(?:bad\(|HttpError\(\d+, |message = |1440, )'([^']+)'/g)) need(m);
+  for (const [, m] of read('../public/revolut.js').matchAll(/new Error\('([^']+)'\)/g)) need(m);
+  assert.deepEqual([...missing], []);
+  // The same values must appear in both languages.
+  const holes = (x) => (x.match(/\{\d\}/g) ?? []).sort().join();
+  for (const [en, ru] of Object.entries(RU)) assert.equal(holes(ru), holes(en), en);
+  assert.equal(storedName('My own'), 'My own');
+});
+
+test('AI is told to answer in Russian, and import sorting still refuses transfers', async () => {
+  const cats = [{ id: 'g', kind: 'expense', name: 'Groceries' }], totals = [{ month: '2026-12', currency: 'EUR', kind: 'expense', category_id: 'g', sum: 100, n: 1 }];
+  assert.match(buildPrompt(cats, totals, 'EUR', '2026-12-27', 'ru').user, /Russian/);
+  assert.doesNotMatch(buildPrompt(cats, totals, 'EUR', '2026-12-27').user, /Russian/);
+  assert.match(chatPrompt({ message: 'x', username: 'abc', categories: cats, totals, currency: 'EUR', today: '2026-12-27', lang: 'ru' }).system, /Russian/);
+  const sent = [], h = createApp(q, { ai: async (p) => { sent.push(p); return { text: '{"1":1}', tokens: 1 }; } });
+  let cookie = '';
+  const u = async (route, body) => { const r = await h({ method: 'POST', route, body, query: new URLSearchParams(), cookieHeader: cookie, ip: '60', contentType: 'application/json' }); if (r.setCookie) cookie = r.setCookie.split(';')[0]; return r; };
+  await u('signup', { username: 'nora', password: pw });
+  const r = await u('sort', { fresh: true, merchants: ['lidl', 'to maria testova', 5, 'x'.repeat(300)] });
+  assert.deepEqual(r.body.map((x) => x.merchant), ['lidl']);
+  assert.doesNotMatch(sent[0].user, /maria/);
+});
+
+test('payments behind a question can be classified one by one', async () => {
+  const a = client('70'), b = client('71');
+  await a('POST', 'signup', { username: 'olga', password: pw });
+  await b('POST', 'signup', { username: 'pavel', password: pw });
+  const rows = [100, 200, 400].map((x, i) => ({ kind: 'income', amount: x, currency: 'EUR', date: `2026-12-0${i + 1}`, note: 'Top-up', merchant: 'top-up by', key: `t${i}` }));
+  await a('POST', 'import', { batch: randomUUID(), rows });
+  const ask = { merchant: 'top-up by', out: false };
+  const list = async () => (await a('POST', 'payments', ask)).body;
+  const totals = async () => (await a('GET', 'bootstrap')).body.totals.reduce((o, t) => ({ ...o, [t.kind]: (o[t.kind] ?? 0) + t.sum }), {});
+  const fixes = async () => (await a('GET', 'checkup', null, 'today=2026-12-27')).body.fixes.map((f) => [f.n, f.sum]);
+  const [t400, t200, t100] = await list();
+  assert.equal(t400.amount, 400);
+  assert.deepEqual((await b('POST', 'payments', ask)).body, []);
+  assert.equal((await b('PUT', 'payments', { ids: [t400.id], own: true })).body.n, 0);
+  assert.equal((await a('PUT', 'payments', { ids: [], own: true })).status, 400);
+
+  assert.equal((await a('PUT', 'payments', { ids: [t400.id], own: true })).body.n, 1);
+  assert.deepEqual(await totals(), { income: 300 });
+  assert.deepEqual(await fixes(), [[2, 300]]);
+  const salary = (await a('GET', 'bootstrap')).body.categories.find((c) => c.name === 'Salary').id;
+  await a('PUT', 'payments', { ids: [t200.id], kind: 'income', category_id: salary });
+  assert.deepEqual(await fixes(), [[1, 100]]);
+  // A refund turns into negative spending; the last one with `all` also answers for the future.
+  await a('PUT', 'payments', { ids: [t100.id], kind: 'expense', all: true });
+  assert.deepEqual(await totals(), { income: 200, expense: -100 });
+  assert.deepEqual(await fixes(), []);
+  await a('POST', 'import', { batch: randomUUID(), rows: [{ ...rows[0], key: 'later' }] });
+  assert.deepEqual(await fixes(), []);
 });
