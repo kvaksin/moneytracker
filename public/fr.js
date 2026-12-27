@@ -704,6 +704,7 @@ export const FR = {
   "Savings goals you can watch fill up": "Des objectifs d’épargne que vous voyez se remplir",
   "Create account": "Créer un compte",
   "Log in": "Se connecter",
+  "Register": "S’inscrire",
   "Password{0}": "Mot de passe{0}",
   "(at least 8 characters)": "(8 caractères au minimum)",
   "Choose a username": "Choisissez un nom d’utilisateur",

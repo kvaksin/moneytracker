@@ -278,7 +278,7 @@ export const RU = {
   // landing
   'See where your money goes': 'Узнайте, куда уходят ваши деньги', 'Note what you spend in a few seconds, or bring in your Revolut statement and let it sort itself.': 'Записывайте расходы за пару секунд или загрузите выписку Revolut, и она разберётся сама.',
   'Your own categories, with monthly limits': 'Свои категории и лимиты на месяц', 'Income and what is left over each month': 'Доходы и остаток за каждый месяц', 'Savings goals you can watch fill up': 'Цели накоплений с наглядным прогрессом',
-  'Create account': 'Создать аккаунт', 'Log in': 'Войти', 'Password{0}': 'Пароль{0}', '(at least 8 characters)': '(не менее 8 символов)', 'Choose a username': 'Придумайте имя пользователя', 'Keep your password safe. There is no email reset yet.': 'Сохраните пароль: восстановления по почте пока нет.',
+  'Create account': 'Создать аккаунт', 'Log in': 'Войти', 'Register': 'Регистрация', 'Password{0}': 'Пароль{0}', '(at least 8 characters)': '(не менее 8 символов)', 'Choose a username': 'Придумайте имя пользователя', 'Keep your password safe. There is no email reset yet.': 'Сохраните пароль: восстановления по почте пока нет.',
   'Category': 'Категория', 'Note': 'Заметка', 'Between own accounts': 'Между своими счетами', 'Try again': 'Повторить',
   // starter categories
   'Groceries': 'Продукты', 'Eating out': 'Кафе и рестораны', 'Transport': 'Транспорт', 'Car & fuel': 'Машина и бензин', 'Home & bills': 'Дом и счета', 'Shopping': 'Покупки', 'Health': 'Здоровье', 'Fun': 'Развлечения',

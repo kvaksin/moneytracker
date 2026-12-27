@@ -21,7 +21,7 @@ const table = () => {
 };
 export function homePage() {
   const start = tr`<a class="btn" href="#signup">Create free account</a>`, demo = tr`<a class="btn quiet" href="#demo">See the demo</a>`;
-  return tr`<main class="landing home">${brandBar(tr`<a class="btn quiet" href="#login">Log in</a>`)}
+  return tr`<main class="landing home">${brandBar(tr`<a class="btn quiet" href="#login">Log in</a><a class="btn" href="#signup">Register</a>`)}
     <section class="hero"><div class="pitch"><h1>Know what you can spend before payday</h1>
       <p class="lead soft">my$$$ sorts your Revolut statement, finds your regular bills and shows what is really free to spend until your next salary.</p>
       <div class="go"><div class="pair2">${start}${demo}</div><p class="small soft">No card needed. No access to your bank login.</p></div></div>${picture()}</section>
