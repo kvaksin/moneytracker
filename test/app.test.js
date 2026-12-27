@@ -1614,3 +1614,31 @@ test('Plus: 30 AI requests a day of any kind, shared by all features', async () 
   await boss('PUT', 'ai-limits', { id, restart: true });
   assert.equal((await day()).left, 30);
 });
+
+test('transfers to and from own accounts are found whatever their category, and leave the totals', async () => {
+  const h = createApp(q), person = (ip) => { let cookie = ''; return async (method, route, body, query = 'today=2026-12-27&month=all') => { const r = await h({ method, route, body, query: new URLSearchParams(query), cookieHeader: cookie, ip, contentType: 'application/json' }); if (r.setCookie) cookie = r.setCookie.split(';')[0]; return r; }; };
+  const u = person('240'), other = person('241');
+  await u('POST', 'signup', { username: 'mover.one', password: pw }); await other('POST', 'signup', { username: 'mover.two', password: pw });
+  const { categories } = (await u('GET', 'bootstrap')).body, cat = categories.find((c) => c.kind === 'expense').id;
+  const row = (kind, day, amount, name, more = {}) => ({ kind, amount, currency: 'EUR', date: `2026-12-${day}`, note: name, merchant: name.toLowerCase(), key: `2026-12-${day} 10:00:00|${name}|${kind}|${amount}|${more.currency ?? ''}`, ...more });
+  await u('POST', 'import', { batch: randomUUID(), rows: [row('expense', '01', 5000, 'Transfer to Ann Lee'), row('expense', '03', 70000, 'To Ann Lee', { category_id: cat }), row('expense', '04', 20000, 'To Ann Lee', { currency: 'USD' }), row('expense', '05', 9000, 'To Tom Lee'), row('expense', '06', 1000, 'Bakery')] });
+  await u('POST', 'import', { batch: randomUUID(), rows: [row('income', '01', 5000, 'Transfer from Ann Lee & Bob Ray'), row('income', '07', 30000, 'Payment from Lee, Ann'), row('income', '08', 10000, 'Apple Pay deposit by'), row('income', '09', 250000, 'Payment from Work')] });
+  const found = async (p = u) => (await p('GET', 'checkup')).body.transfers, sums = async () => { const o = {}; for (const t of (await u('GET', 'bootstrap')).body.totals) o[t.kind + t.currency] = (o[t.kind + t.currency] ?? 0) + t.sum; return o; };
+  const list = await found();
+  assert.deepEqual(list.map((f) => [f.merchant, f.out, f.n, f.sums]), [['to ann lee', true, 2, [{ currency: 'EUR', sum: 70000 }, { currency: 'USD', sum: 20000 }]], ['apple pay deposit by', false, 1, [{ currency: 'EUR', sum: 10000 }]], ['payment from lee, ann', false, 1, [{ currency: 'EUR', sum: 30000 }]]]);
+  assert.deepEqual(await sums(), { expenseEUR: 80000, expenseUSD: 20000, incomeEUR: 290000 });
+  assert.equal((await u('PUT', 'transfers', { items: [{ merchant: 'bakery', out: true }, { merchant: 'to tom lee', out: true }] })).status, 400);
+  assert.equal((await other('PUT', 'transfers', { items: list })).status, 400);
+  assert.deepEqual((await u('PUT', 'transfers', { items: list })).body, { n: 4 });
+  assert.deepEqual(await sums(), { expenseEUR: 10000, incomeEUR: 250000 });
+  assert.deepEqual(await found(), []);
+  // The category is kept, so counting it again restores it.
+  const t = (await u('GET', 'transactions')).body.find((x) => x.amount === 70000);
+  assert.deepEqual([t.own, t.category_id], [true, cat]);
+  assert.equal((await u('PUT', 'own', { id: t.id, own: false, all: true })).status, 200);
+  assert.equal((await found())[0].n, 2);
+  // Income picked as salary is never offered.
+  await q(`update transactions set ignored=false where merchant='payment from lee, ann'`);
+  await q(`update accounts set salary=array['payment from lee, ann'] where name='mover.one'`);
+  assert.deepEqual((await found()).map((f) => f.merchant), ['to ann lee']);
+});

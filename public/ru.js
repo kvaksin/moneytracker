@@ -407,4 +407,10 @@ export const RU = {
   "30 a day in total": "30 в день на всё",
   "You have used all 30 AI requests for today. Please try again tomorrow.": "Вы использовали все 30 запросов к ИИ на сегодня. Попробуйте завтра.",
   "This is an admin’s account. Manage its people in the app, under More. It can send 30 AI requests a day, and the limit for all tenants still applies.": "Это аккаунт администратора. Его людьми управляйте в приложении, в разделе «Ещё». Он может отправлять 30 запросов к ИИ в день, и общий лимит для всех клиентов тоже действует.",
+  "🔁 Transfers still counted: {0}": "🔁 Учтено переводов: {0}",
+  "Transfers between your accounts": "Переводы между вашими счетами",
+  "These look like your own money moving between accounts or cards. Ticked ones will no longer count as income or spending, also in future imports.": "Похоже, это ваши собственные деньги между счетами или картами. Отмеченные больше не будут считаться доходом или расходом, в том числе в будущих загрузках.",
+  "Untick anything that is real income or spending. The payments stay in your list, and you can count them again there.": "Снимите галочку с настоящих доходов и расходов. Платежи останутся в списке, там их можно снова учесть.",
+  "Stop counting these": "Больше не учитывать",
+  "Payments no longer counted: {0}": "Убрано из расчётов: {0}",
 };

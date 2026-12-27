@@ -944,4 +944,10 @@ export const FR = {
   "30 a day in total": "30 par jour au total",
   "You have used all 30 AI requests for today. Please try again tomorrow.": "Vous avez utilisé vos 30 demandes IA du jour. Réessayez demain.",
   "This is an admin’s account. Manage its people in the app, under More. It can send 30 AI requests a day, and the limit for all tenants still applies.": "C’est le compte d’un administrateur. Gérez ses personnes dans l’application, sous Réglages. Il peut envoyer 30 demandes IA par jour, et la limite pour tous les clients s’applique aussi.",
+  "🔁 Transfers still counted: {0}": "🔁 Virements encore comptés : {0}",
+  "Transfers between your accounts": "Virements entre vos comptes",
+  "These look like your own money moving between accounts or cards. Ticked ones will no longer count as income or spending, also in future imports.": "Il semble s’agir de votre propre argent qui passe d’un compte ou d’une carte à l’autre. Les lignes cochées ne compteront plus comme revenus ni dépenses, y compris dans les prochains imports.",
+  "Untick anything that is real income or spending. The payments stay in your list, and you can count them again there.": "Décochez ce qui est un vrai revenu ou une vraie dépense. Les paiements restent dans votre liste, où vous pouvez les compter à nouveau.",
+  "Stop counting these": "Ne plus les compter",
+  "Payments no longer counted: {0}": "Paiements retirés des calculs : {0}",
 };

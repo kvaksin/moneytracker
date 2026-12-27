@@ -97,9 +97,9 @@ function overview() {
       <p class="left-over num">${money(Math.abs(left))}</p></div>
       <div class="stats">${[['income', tr`In`, inn], ['expense', tr`Out`, out], ['saving', tr`Put aside`, saved]].map(([k, l, n]) =>
         `<div><span class="soft small"><i class="dot k-${k}"></i>${l}</span><b class="num clip">${money(n)}</b></div>`).join('')}</div></section>`;
-  if (!desk.matches) return `${switcher()}${demoFound()}${monthHeader()}${currencyTabs()}${summary}<button class="btn quiet" data-tab="reports">${tr`📊 Reports and charts`}</button>${watchCard()}${forecast()}${billsCard()}${checkup()}${tips()}${whereItWent(out)}${goals()}${trend()}`;
+  if (!desk.matches) return `${switcher()}${demoFound()}${monthHeader()}${currencyTabs()}${summary}<button class="btn quiet" data-tab="reports">${tr`📊 Reports and charts`}</button>${transfersButton()}${watchCard()}${forecast()}${billsCard()}${checkup()}${tips()}${whereItWent(out)}${goals()}${trend()}`;
   return `${demoFound()}<div class="top">${monthHeader()}${currencyTabs()}</div>${summary}
-    <div class="split"><div>${whereItWent(out)}${trend()}${checkup()}${tips()}</div><div>${forecast()}${watchCard()}${billsCard()}${goals()}</div></div>`;
+    <div class="split"><div>${transfersButton()}${whereItWent(out)}${trend()}${checkup()}${tips()}</div><div>${forecast()}${watchCard()}${billsCard()}${goals()}</div></div>`;
 }
 function whereItWent(out) {
   const home = S.cur === S.data.user.currency;
@@ -273,6 +273,21 @@ async function salarySheet() {
   });
 }
 const spell = (m) => m.replace(/(^|\s)\p{L}/gu, (x) => x.toUpperCase());
+const transfersButton = () => { const n = (S.check.transfers ?? []).reduce((x, f) => x + f.n, 0); return n ? tr`<button class="btn quiet" data-transfers>🔁 Transfers still counted: ${n}</button>` : ''; };
+/** Moves between own accounts that still count as income or spending. The user confirms which to leave out. */
+function transfersSheet() {
+  const list = S.check.transfers;
+  openSheet(tr`<form>${head(tr`Transfers between your accounts`)}<p>These look like your own money moving between accounts or cards. Ticked ones will no longer count as income or spending, also in future imports.</p>
+    <p class="soft small">Untick anything that is real income or spending. The payments stay in your list, and you can count them again there.</p>
+    <div>${list.map((f, i) => `<label class="check"><input type="checkbox" name="s${i}" checked><span class="grow"><span class="clip" style="display:block">${esc(spell(f.merchant))}</span><span class="small soft">${f.n === 1 ? tr`1 payment` : tr`${f.n} payments`}, ${f.out ? tr`counted as spending` : tr`counted as income`} · ${esc(shortDate(f.last))}</span></span><span class="sums">${f.sums.map((x) => `<b class="num">${money(x.sum, x.currency)}</b>`).join('')}</span></label>`).join('')}</div>
+    <p class="error" role="alert"></p><div class="sheetfoot"><button class="btn wide" type="submit">Stop counting these</button></div></form>`);
+  const form = $('form', sheet), chosen = () => list.filter((_, i) => form[`s${i}`].checked);
+  form.onchange = () => { $('[type=submit]', form).disabled = !chosen().length; };
+  onSubmit(form, async () => {
+    const { n } = await api('PUT', 'transfers', { items: chosen().map(({ merchant, out }) => ({ merchant, out })) });
+    sheet.close(); await refresh(); toast(tr`Payments no longer counted: ${n}`);
+  });
+}
 function checkup() {
   const { fixes, habits, month } = S.check, cur = S.data.user.currency;
   if (S.cur !== cur) return '';
@@ -665,8 +680,8 @@ function reports() {
   };
   if (one) cards.inout = cards.month = cards.kept = ''; // one column says no more than the totals above
   const day = r.pace ? paceChart(r.pace) : '', tip = '<div id="tip" hidden></div>';
-  if (!desk.matches) return `${top}${nav}${cards.totals}${cards.inout}${cards.tiles}${day}${cards.month}${cards.cats}${cards.changes}${cards.kept}${cards.shops}${cards.largest}${cards.table}${tip}`;
-  return `${top}${nav}${cards.totals}${cards.tiles}<div class="split even"><div>${cards.inout}${cards.month}${cards.cats}${cards.table}</div><div>${day}${cards.kept}${cards.changes}${cards.shops}${cards.largest}</div></div>${tip}`;
+  if (!desk.matches) return `${top}${nav}${cards.totals}${transfersButton()}${cards.inout}${cards.tiles}${day}${cards.month}${cards.cats}${cards.changes}${cards.kept}${cards.shops}${cards.largest}${cards.table}${tip}`;
+  return `${top}${nav}${cards.totals}${transfersButton()}${cards.tiles}<div class="split even"><div>${cards.inout}${cards.month}${cards.cats}${cards.table}</div><div>${day}${cards.kept}${cards.changes}${cards.shops}${cards.largest}</div></div>${tip}`;
 }
 function wireReports() {
   if (!S.all) attempt(async () => { const all = await api('GET', 'transactions', null, '?month=all'); if (S.tab === 'reports') { S.all = all; render(); } });
@@ -742,8 +757,8 @@ function activity() {
   const only = f ? tr`<div class="card row" style="display:flex"><span class="grow clip">${esc(f === 'none' ? '❔ Uncategorised' : `${catOf(f)?.emoji} ${catOf(f)?.name}`)} · <b class="num">${money(list.reduce((n, t) => n + t.amount, 0))}</b></span><button class="link" data-clear>Show all</button></div>` : '';
   const sort = `${!f && loose ? tr`<button class="btn quiet" data-filter="none">Show ${loose} uncategorised</button>` : ''}${S.data.ai.available && loose ? tr`<button class="btn quiet" data-ai="sort">🪄 Sort with AI</button>` : ''}`;
   const days = byDay(list) || tr`<section class="card"><p class="soft">Nothing recorded this month.</p></section>`;
-  if (!desk.matches) return `${monthHeader()}${find}${currencyTabs()}${only}${sort}${days}${bring}`;
-  return `<div class="top">${monthHeader()}${currencyTabs()}<span class="grow"></span>${sort}${find}</div><div class="split"><div>${only}${days}</div><div>${whereItWent(monthKind(S.month, 'expense'))}</div></div>`;
+  if (!desk.matches) return `${monthHeader()}${find}${currencyTabs()}${only}${sort}${transfersButton()}${days}${bring}`;
+  return `<div class="top">${monthHeader()}${currencyTabs()}<span class="grow"></span>${sort}${transfersButton()}${find}</div><div class="split"><div>${only}${days}</div><div>${whereItWent(monthKind(S.month, 'expense'))}</div></div>`;
 }
 function txRow(t) {
   const c = catOf(t.category_id), name = c?.name ?? (t.kind === 'income' ? tr`Income` : t.kind === 'saving' ? tr`Savings` : tr`Uncategorised`);
@@ -1159,6 +1174,7 @@ app.addEventListener('click', (e) => {
   else if ('afford' in d) affordSheet();
   else if ('ideas' in d) attempt(openIdeas);
   else if (d.dropidea) { b.disabled = true; attempt(async () => { try { await api('DELETE', 'ideas', { id: d.dropidea }); } finally { await openIdeas(); } }); }
+  else if ('transfers' in d) transfersSheet();
   else if ('guess' in d) attempt(guessSheet);
   else if (d.addguess) billSheet(null, S.check.guesses[+d.addguess]);
   else if (d.noguess) attempt(async () => { await api('PUT', 'bills', { merchant: S.check.guesses[+d.noguess].merchant, hide: 'not', today: today() }); await refresh(); toast(tr`Hidden. You can bring it back under Upcoming bills.`); });
