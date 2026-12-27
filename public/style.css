@@ -306,6 +306,7 @@ textarea { font: inherit; font-size: 16px; color: inherit; width: 100%; padding:
 .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; } .key { display: inline-block; width: 16px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
 .averages { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; } .averages b { display: block; font-size: 1.375rem; }
 .app .top:has([data-span]) { display: grid; gap: 12px; }
+.period h2 { font-size: 1.125rem; text-align: center; } @media (max-width: 480px) { .seg:has([data-span]) button { font-size: .8125rem; white-space: nowrap; } }
 .chart { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 10px; font-size: .75rem; color: var(--soft); padding-top: 8px; }
 .chart .axis { position: relative; min-width: 44px; height: 170px; } .chart .axis span { position: absolute; right: 0; transform: translateY(50%); white-space: nowrap; }
 .chart .plot { position: relative; height: 170px; } .chart hr { position: absolute; inset-inline: 0; margin: 0; border: 0; height: 1px; background: var(--line); } .chart hr.zero { background: var(--soft); opacity: .6; }
@@ -314,6 +315,7 @@ textarea { font: inherit; font-size: 16px; color: inherit; width: 100%; padding:
 .slot i { position: relative; width: min(20px, 34%); border-radius: 4px 4px 0 0; align-self: flex-start; position: absolute; } .slot i.neg { border-radius: 0 0 4px 4px; }
 .slot i:only-child { left: 50%; translate: -50% 0; } .slot i:first-child:not(:only-child) { right: calc(50% + 1px); } .slot i:last-child:not(:only-child) { left: calc(50% + 1px); }
 .names { grid-column: 2; text-align: center; } .names span { overflow: hidden; } .names.ends { display: flex; justify-content: space-between; }
+@media (max-width: 480px) { .names:has(> :nth-child(7)) span { overflow: visible; white-space: nowrap; } .names:has(> :nth-child(7)) span:nth-last-child(even) { visibility: hidden; } }
 .chart .mark { position: absolute; inset-inline: 0; border-top: 1.5px dashed var(--soft); pointer-events: none; } .key.dashed { height: 0; border-top: 1.5px dashed var(--soft); border-radius: 0; background: none; }
 .plot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; } .plot path { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; } .plot .usual { stroke: color-mix(in srgb, var(--soft) 60%, var(--card)); } .plot .now { stroke: var(--out); }
 .plot .end { position: absolute; width: 12px; height: 12px; margin: -6px; border-radius: 50%; background: var(--out); border: 2px solid var(--card); } .hits i:hover { border-left: 1px solid var(--soft); }

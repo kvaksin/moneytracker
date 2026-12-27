@@ -14,14 +14,15 @@ export function axis(max) {
   return { top, step, lines: Array.from({ length: top / step + 1 }, (_, i) => i * step) };
 }
 
-/** Everything the page shows for the last `span` months, in one currency. Money between own accounts is left out. */
-export function report(all, { span, cur, today }) {
-  const list = all.filter((t) => !t.own && t.currency === cur && t.date <= today);
-  if (!list.length) return null;
-  const first = list.reduce((d, t) => (t.date < d ? t.date : d), today), end = list.reduce((d, t) => (t.date > d ? t.date : d), ''), now = today.slice(0, 7);
-  const names = Array.from({ length: span }, (_, i) => back(now, span - 1 - i)).filter((m) => m >= first.slice(0, 7));
+/** Everything the page shows for `span` calendar months, the last one being `to`, in one currency. Money between own accounts is left out. */
+export function report(all, { span, cur, today, to = today.slice(0, 7) }) {
+  const every = all.filter((t) => !t.own && t.currency === cur && t.date <= today);
+  if (!every.length) return null;
+  const latest = (rows) => rows.reduce((d, t) => (t.date > d ? t.date : d), ''), now = today.slice(0, 7);
+  const first = every.reduce((d, t) => (t.date < d ? t.date : d), today), list = every.filter((t) => t.date.slice(0, 7) <= to), covered = latest(every), end = latest(list);
+  const names = Array.from({ length: span }, (_, i) => back(to, span - 1 - i)).filter((m) => m >= first.slice(0, 7));
   // A month counts as full when it is over and the payments cover it from start to finish.
-  const isFull = (m) => m < now && first <= `${m}-07` && end >= `${m}-25`;
+  const isFull = (m) => m < now && first <= `${m}-07` && covered >= `${m}-25`;
   const months = names.map((month) => ({ month, income: 0, expense: 0, saving: 0, full: isFull(month) })), at = new Map(months.map((m, i) => [m.month, i]));
   const inside = list.filter((t) => at.has(t.date.slice(0, 7))), cats = new Map(), shops = new Map();
   for (const t of inside) {
@@ -57,10 +58,11 @@ export function report(all, { span, cur, today }) {
     changes = { month: last.month, rows };
   }
   return {
-    months, categories, changes, end, full: full.map((m) => m.month),
+    months, categories, changes, end, first: first.slice(0, 7), full: full.map((m) => m.month),
     avg: { income: mean(base, (m) => m.income), expense: mean(base, (m) => m.expense), saving: mean(base, (m) => m.saving), kept: income > 0 ? add(base, (m) => m.kept) / income : null },
     shops: biggest(shops).slice(0, 8), largest,
-    pace: pace(list, end, full.map((m) => m.month)),
+    // One month has nothing before it, so it is compared with the three before.
+    pace: at.has(end.slice(0, 7)) ? pace(list, end, span > 1 ? full.map((m) => m.month) : [3, 2, 1].map((n) => back(to, n)).filter(isFull)) : null,
   };
 }
 

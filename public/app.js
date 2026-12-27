@@ -13,7 +13,7 @@ const KIND = { expense: tr`Spent`, income: tr`Income`, saving: tr`Put aside` };
 const shift = (month, n) => { const [y, m] = month.split('-').map(Number); return iso(new Date(y, m - 1 + n, 1)).slice(0, 7); };
 const dayName = (d) => d === today() ? tr`Today` : caps(new Date(`${d}T12:00`).toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'long', ...(d.slice(0, 4) === today().slice(0, 4) ? {} : { year: 'numeric' }) }).replace(/\s+г\.$/, ''));
 
-const S = { data: null, tab: 'overview', month: today().slice(0, 7), cur: 'EUR', tx: [], filter: null, find: null, all: null, review: null, auth: null, check: null, chat: [], analyses: {}, ideas: null, span: 6, repcat: null };
+const S = { data: null, tab: 'overview', month: today().slice(0, 7), cur: 'EUR', tx: [], filter: null, find: null, all: null, review: null, auth: null, check: null, chat: [], analyses: {}, ideas: null, span: 6, repto: null, repcat: null };
 
 const money = (cents, cur = S.cur) => sum(cents, cur);
 async function refresh() {
@@ -594,7 +594,7 @@ function trend() {
 }
 
 /* ---------- reports: charts from the payments already on the device ---------- */
-const theReport = () => report(S.all, { span: S.span, cur: S.cur, today: today() });
+const theReport = () => report(S.all, { span: S.span, cur: S.cur, today: today(), to: S.repto ?? undefined });
 const whole = (c) => money(Math.round(c / 100) * 100).replace(/[.,]00(?!\d)/, '');
 const short = (m) => monthName(m, { month: 'short' });
 /** One group of columns per month. `cols` gives [colour, amount] pairs; amounts below zero hang under the line. */
@@ -624,11 +624,14 @@ function paceChart(p) {
       <div class="names ends" aria-hidden="true"><span>${esc(date(1))}</span><span>${esc(date(p.days))}</span></div></div></section>`;
 }
 function reports() {
-  const top = tr`<div class="top"><h1>Reports</h1><div class="seg" role="group" aria-label="Period">${[3, 6, 12].map((n) => tr`<button data-span="${n}" aria-pressed="${n === S.span}">${n} months</button>`).join('')}</div>${currencyTabs()}</div>`;
+  const top = tr`<div class="top"><h1>Reports</h1><div class="seg" role="group" aria-label="Period">${[1, 3, 6, 9, 12].map((n) => `<button data-span="${n}" aria-pressed="${n === S.span}" aria-label="${n === 1 ? tr`1 month` : tr`${n} months`}">${tr`${n} mo`}</button>`).join('')}</div>${currencyTabs()}</div>`;
   if (!S.all) return tr`${top}<p class="soft" role="status">Loading…</p>`;
   const r = theReport();
   if (!r) return tr`${top}<section class="card"><h2>Nothing here yet</h2><p class="soft">Charts appear here after you add payments or import a Revolut statement.</p></section>`;
-  const { months, avg } = r, spent = months.reduce((n, m) => n + m.expense, 0), picked = r.categories.find((c) => (c.id ?? 'none') === S.repcat);
+  const one = S.span === 1, { months, avg } = r, to = S.repto ?? today().slice(0, 7), from = months[0]?.month ?? to;
+  const period = from === to ? monthName(to) : `${monthName(from, from.slice(0, 4) === to.slice(0, 4) ? { month: 'long' } : undefined)} – ${monthName(to)}`;
+  const nav = tr`<div class="month period"><button data-repmove="-1" aria-label="Earlier" ${to <= r.first ? 'disabled' : ''}>‹</button><h2 aria-live="polite">${esc(period)}</h2><button data-repmove="1" aria-label="Later months" ${to >= today().slice(0, 7) ? 'disabled' : ''}>›</button></div>`;
+  const spent = months.reduce((n, m) => n + m.expense, 0), picked = one ? undefined : r.categories.find((c) => (c.id ?? 'none') === S.repcat);
   const label = (id) => { const c = catOf(id); return { emoji: esc(c?.emoji ?? '❔'), name: esc(c?.name ?? tr`Uncategorised`) }; };
   const tile = (k, l, n) => `<div><span class="soft small">${k ? `<i class="dot k-${k}"></i>` : ''}${l}</span><b class="num">${n}</b></div>`;
   const bar = (n, of) => `<span class="track" style="display:block"><i class="k-expense" style="width:${Math.max(0, n / of * 100)}%"></i></span>`;
@@ -636,7 +639,7 @@ function reports() {
   const by = months.map((m, i) => ({ month: m.month, n: picked ? picked.by[i] : m.expense })), usual = picked ? picked.avg : avg.expense, showAvg = r.full.length > 1 && usual > 0;
   const range = r.full.length > 1 ? tr`Averages use full months: ${esc(monthName(r.full[0]))} to ${esc(monthName(r.full.at(-1)))}.` : r.full.length ? tr`Averages use one full month: ${esc(monthName(r.full[0]))}.` : tr`No full month is recorded yet, so averages will change.`;
   const cards = {
-    tiles: tr`<section class="card"><div><h2>An average month</h2><p class="small soft">${range}</p></div>
+    tiles: tr`<section class="card"><div><h2>${one ? esc(monthName(to)) : tr`An average month`}</h2><p class="small soft">${!one ? range : r.full.length ? tr`The whole month.` : tr`Payments up to ${esc(shortDate(r.end))}.`}</p></div>
       <div class="averages">${tile('income', tr`In`, whole(avg.income))}${tile('expense', tr`Out`, whole(avg.expense))}${tile('saving', tr`Put aside`, whole(avg.saving))}${avg.kept === null ? '' : tile('', tr`Income not spent`, `${Math.round(avg.kept * 100)}%`)}</div></section>`,
     inout: tr`<section class="card"><h2>Income and spending</h2><div class="legend small soft"><span><i class="dot k-income"></i>In</span><span><i class="dot k-expense"></i>Out</span></div>
       ${columns(months, (m) => [['k-income', Math.max(0, m.income)], ['k-expense', Math.max(0, m.expense)]], tipOf)}</section>`,
@@ -644,8 +647,8 @@ function reports() {
       ${columns(months, (m) => [[m.kept < 0 ? 'k-expense' : 'k-income', m.kept]], (m) => [monthName(m.month), m.kept < 0 ? tr`Overspent by ${money(-m.kept)}` : tr`Kept ${money(m.kept)}`].join('\n'))}</section>`,
     month: tr`<section class="card" id="bymonth"><div class="row"><h2 class="grow">Spending by month: ${picked ? label(picked.id).name : tr`everything`}</h2>${picked ? tr`<button class="link small" data-repcat="all">Show all</button>` : ''}</div>${showAvg ? `<div class="legend small soft"><span><i class="key dashed"></i>${tr`Average ${whole(usual)}`}</span></div>` : ''}
       ${columns(by, (m) => [['k-expense', Math.max(0, m.n)]], (m) => `${monthName(m.month)}\n${money(m.n)}`, showAvg ? usual : 0)}</section>`,
-    cats: tr`<section class="card"><div><h2>Categories</h2><p class="small soft">Choose one to see it by month.</p></div><div>${r.categories.map((c) => tr`<button class="cat" data-repcat="${c.id ?? 'none'}" aria-pressed="${c === picked}"><span class="emoji">${label(c.id).emoji}</span>
-      <span class="top"><span class="clip">${label(c.id).name}</span><b class="num">${money(c.sum)}</b></span><span>${bar(c.sum, r.categories[0].sum)}<span class="small soft">${c.avg >= 100 ? tr`${Math.round(c.sum / spent * 100)}% of spending, ${whole(c.avg)} a month` : tr`${Math.round(c.sum / spent * 100)}% of spending`}</span></span></button>`).join('') || tr`<p class="soft">No spending in this period.</p>`}</div></section>`,
+    cats: tr`<section class="card"><div><h2>Categories</h2>${one ? '' : tr`<p class="small soft">Choose one to see it by month.</p>`}</div><div>${r.categories.map((c) => tr`<button class="cat" data-repcat="${c.id ?? 'none'}" aria-pressed="${c === picked}" ${one ? 'disabled' : ''}><span class="emoji">${label(c.id).emoji}</span>
+      <span class="top"><span class="clip">${label(c.id).name}</span><b class="num">${money(c.sum)}</b></span><span>${bar(c.sum, r.categories[0].sum)}<span class="small soft">${c.avg >= 100 && !one ? tr`${Math.round(c.sum / spent * 100)}% of spending, ${whole(c.avg)} a month` : tr`${Math.round(c.sum / spent * 100)}% of spending`}</span></span></button>`).join('') || tr`<p class="soft">No spending in this period.</p>`}</div></section>`,
     changes: r.changes?.rows.length ? tr`<section class="card"><div><h2>What changed in ${esc(monthName(r.changes.month))}</h2><p class="small soft">Compared with the average of the full months before it.</p></div>
       <div>${r.changes.rows.map((c) => tr`<div class="row line"><span class="emoji">${label(c.id).emoji}</span><span class="grow"><span class="clip" style="display:block">${label(c.id).name}</span><span class="small soft">${whole(c.now)}, usually ${whole(c.usual)}</span></span><b class="num">${c.diff > 0 ? '▲ +' : '▼ −'}${whole(Math.abs(c.diff))}</b></div>`).join('')}</div></section>` : '',
     shops: r.shops.length ? tr`<section class="card"><div><h2>Where you spend the most</h2><p class="small soft">Choose a shop to see its payments.</p></div><div>${r.shops.map((s, i) => `<button class="cat plain" data-shop="${i}"><span class="top"><span class="clip">${esc(s.name)}</span><b class="num">${money(s.sum)}</b></span><span>${bar(s.sum, r.shops[0].sum)}<span class="small soft">${s.n === 1 ? tr`1 payment` : tr`${s.n} payments`}</span></span></button>`).join('')}</div></section>` : '',
@@ -653,9 +656,10 @@ function reports() {
     table: tr`<section class="card"><h2>All figures</h2><div class="scroll"><table><thead><tr><th>Month</th><th>In</th><th>Out</th><th>Put aside</th><th>Left over</th></tr></thead><tbody>${months.map((m) => `<tr><td>${esc(monthName(m.month))}</td>${[m.income, m.expense, m.saving, m.kept - m.saving].map((n) => `<td class="num">${money(n)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
       <button class="btn quiet" data-repcsv>Download as CSV</button></section>`,
   };
+  if (one) cards.inout = cards.month = cards.kept = ''; // one column says no more than the totals above
   const day = r.pace ? paceChart(r.pace) : '', tip = '<div id="tip" hidden></div>';
-  if (!desk.matches) return `${top}${cards.tiles}${cards.inout}${day}${cards.month}${cards.cats}${cards.changes}${cards.kept}${cards.shops}${cards.largest}${cards.table}${tip}`;
-  return `${top}${cards.tiles}<div class="split even"><div>${cards.inout}${cards.month}${cards.cats}${cards.table}</div><div>${day}${cards.kept}${cards.changes}${cards.shops}${cards.largest}</div></div>${tip}`;
+  if (!desk.matches) return `${top}${nav}${cards.tiles}${cards.inout}${day}${cards.month}${cards.cats}${cards.changes}${cards.kept}${cards.shops}${cards.largest}${cards.table}${tip}`;
+  return `${top}${nav}${cards.tiles}<div class="split even"><div>${cards.inout}${cards.month}${cards.cats}${cards.table}</div><div>${day}${cards.kept}${cards.changes}${cards.shops}${cards.largest}</div></div>${tip}`;
 }
 function wireReports() {
   if (!S.all) attempt(async () => { const all = await api('GET', 'transactions', null, '?month=all'); if (S.tab === 'reports') { S.all = all; render(); } });
@@ -1123,6 +1127,7 @@ app.addEventListener('click', (e) => {
   else if (d.month) attempt(() => setMonth(shift(S.month, +d.month)));
   else if (d.goto) attempt(() => setMonth(d.goto));
   else if (d.cur) { S.cur = d.cur; S.repcat = null; render(); }
+  else if (d.repmove) { S.repto = shift(S.repto ?? today().slice(0, 7), +d.repmove); if (S.repto >= today().slice(0, 7)) S.repto = null; render(); const b = $(`[data-repmove="${d.repmove}"]`); (b.disabled ? $(`[data-repmove="${-d.repmove}"]`) : b).focus({ preventScroll: true }); }
   else if (d.span) { S.span = +d.span; render(); $(`[data-span="${d.span}"]`).focus({ preventScroll: true }); }
   else if (d.repcat) { S.repcat = d.repcat === 'all' ? null : d.repcat; render(); $('#bymonth').scrollIntoView({ block: 'nearest' }); }
   else if (d.shop) { const r = theReport(), s = r.shops[+d.shop]; Object.assign(S, { tab: 'activity', filter: null, find: { text: s.name, kind: 'expense', from: `${r.months[0].month}-01`, to: today(), show: FOUND } }); render(); scrollTo(0, 0); }

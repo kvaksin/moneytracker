@@ -404,4 +404,10 @@ export const RU = {
   "AI symbols are not available yet": "Подбор символов с ИИ пока недоступен",
   "Choose at least one category": "Выберите хотя бы одну категорию",
   "You can ask for symbols 5 times a day. Please try again tomorrow.": "Подбор символов доступен 5 раз в день. Попробуйте завтра.",
+  "1 month": "1 мес.",
+  "Earlier": "Раньше",
+  "Later months": "Следующие месяцы",
+  "The whole month.": "Весь месяц.",
+  "Payments up to {0}.": "Платежи по {0}",
+  "{0} mo": "{0} мес.",
 };

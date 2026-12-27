@@ -1417,6 +1417,12 @@ test('reports: averages use full months, own money is left out, and the parts ad
   assert.deepEqual(r.changes, { month: '2026-11', rows: [{ id: null, now: 30000, usual: 15000, diff: 15000 }] });
   assert.deepEqual(r.largest.map((t) => [t.note, t.amount]), [['Rent', 100000], ['Shop', 50000]]);
   assert.deepEqual([r.pace.day, r.pace.days, r.pace.now.at(-1), r.pace.usual[10], r.pace.usual.at(-1)], [11, 31, 145000, 100000, 120000]);
+  // Calendar months ending at a chosen one. A single month is compared with the three before it.
+  const nov = report(list, { span: 1, cur: 'EUR', today: '2026-12-27', to: '2026-11' });
+  assert.deepEqual([nov.months.map((m) => m.month), nov.full, nov.avg.expense, nov.end, nov.first], [['2026-11'], ['2026-11'], 130000, '2026-11-26', '2026-09']);
+  assert.deepEqual([nov.pace.month, nov.pace.now.at(-1), nov.pace.usual.at(-1)], ['2026-11', 130000, 115000]);
+  assert.deepEqual(report(list, { span: 5, cur: 'EUR', today: '2026-12-27', to: '2026-10' }).months.map((m) => m.month), ['2026-09', '2026-10']);
+  assert.deepEqual([report(list, { span: 1, cur: 'EUR', today: '2027-01-02' })].map((x) => [x.months[0].month, x.months[0].expense, x.pace, x.end]), [['2027-01', 0, null, '2026-12-11']]);
   // A statement that stops early in a month, or starts late in one, does not lower the averages.
   const cut = report([p('2026-10-20', 'expense', 500, 'a'), p('2026-11-10', 'expense', 500, 'a')], { span: 3, cur: 'EUR', today: '2026-12-27' });
   assert.deepEqual([cut.full, cut.pace, cut.changes, cut.avg.kept], [[], null, null, null]);

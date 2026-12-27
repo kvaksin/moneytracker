@@ -948,4 +948,10 @@ export const FR = {
   "AI symbols are not available yet": "Les symboles par IA ne sont pas encore disponibles",
   "Choose at least one category": "Choisissez au moins une catégorie",
   "You can ask for symbols 5 times a day. Please try again tomorrow.": "Vous pouvez demander des symboles 5 fois par jour. Réessayez demain.",
+  "1 month": "1 mois",
+  "Earlier": "Mois précédents",
+  "Later months": "Mois suivants",
+  "The whole month.": "Le mois entier.",
+  "Payments up to {0}.": "Paiements jusqu’au {0}.",
+  "{0} mo": "{0} mois",
 };
