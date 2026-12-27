@@ -93,8 +93,8 @@ function toDate(s) {
 export const merchantKey = (s) =>
   s.toLowerCase().replace(/[\d*#./_-]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200) || s.toLowerCase().trim().slice(0, 200);
 
-const COLUMNS = ['type', 'product', 'started', 'completed', 'description', 'amount', 'fee', 'currency', 'state'];
-const HEADER = { type: /^type$/, product: /^product$/, started: /^started date/, completed: /^completed date/, description: /^description$/, amount: /^amount$/, fee: /^fee$/, currency: /^currency$/, state: /^(state|status)$/ };
+const COLUMNS = ['type', 'product', 'started', 'completed', 'description', 'amount', 'fee', 'currency', 'state', 'balance'];
+const HEADER = { type: /^type$/, product: /^product$/, started: /^started date/, completed: /^completed date/, description: /^description$/, amount: /^amount$/, fee: /^fee$/, currency: /^currency$/, state: /^(state|status)$/, balance: /^balance$/ };
 
 /** Turns raw rows into { items, skipped }. `value` is signed: negative means money left the account. */
 export function readStatement(rows) {
@@ -109,8 +109,8 @@ export function readStatement(rows) {
   if (start < 0 || ['description', 'amount', 'currency'].some((k) => col[k] === undefined) || (col.started ?? col.completed) === undefined) {
     throw new Error('This does not look like a Revolut account statement. In Revolut, open the account, tap Statement and choose Excel.');
   }
-  const items = [], seen = new Map();
-  const skipped = { unfinished: 0, savings: 0 };
+  const items = [], seen = new Map(), whole = new Set();
+  const skipped = { unfinished: 0, savings: 0, repeated: 0 };
   for (const r of rows.slice(start)) {
     const get = (k) => (r[col[k]] ?? '').trim();
     const when = toDate(get('started')) ?? toDate(get('completed'));
@@ -121,6 +121,10 @@ export function readStatement(rows) {
     if (/saving|deposit|pocket|vault/i.test(get('product')) && !/interest/.test(type)) { skipped.savings++; continue; }
     const value = toCents(get('amount')) - Math.abs(toCents(get('fee')));
     if (!value) continue;
+    // A second real payment changes the balance, so an identical row is the same payment listed twice.
+    const line = r.map((x) => String(x ?? '').trim()).join('|');
+    if (get('balance') && whole.has(line)) { skipped.repeated++; continue; }
+    whole.add(line);
     const description = get('description') || get('type') || 'Revolut', currency = get('currency').toUpperCase();
     const base = [when, description, value, currency, get('product')].join('|').slice(0, 580);
     const nth = seen.get(base) ?? 0;

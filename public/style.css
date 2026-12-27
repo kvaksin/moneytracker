@@ -207,3 +207,21 @@ form > .stats { padding: 4px 0; }
 .copy { display: block; padding: 12px; border: 1px solid var(--line); border-radius: 12px; overflow-wrap: anywhere; user-select: all; } .plain { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; } #stripeform { display: grid; gap: 12px; } a.btn { display: flex; align-items: center; justify-content: center; text-align: center; text-decoration: none; }
 .advice > form { padding: 0; } #planform { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); } #planform h3 { font-size: 1rem; }
 .card.list > h2 { padding-top: 12px; } .card.list > h2 + p { padding-bottom: 4px; } .card.list > .btn:last-child { margin: 10px 0 14px; }
+
+/* admin page */
+main.admin { max-width: 1200px; padding-bottom: calc(40px + env(safe-area-inset-bottom)); } main.narrow { max-width: 440px; }
+.admin-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; } .admin-top .brand { display: flex; gap: 10px; align-items: center; font-weight: 700; }
+.admin-top .brand img { width: 28px; height: 28px; border-radius: 7px; } .admin-top > .link { margin-left: auto; } .admin a.link { display: inline-flex; align-items: center; }
+.admin-nav { display: flex; gap: 4px; } .admin-nav a { min-height: 44px; padding: 0 14px; border-radius: 12px; display: flex; align-items: center; text-decoration: none; color: var(--soft); font-weight: 500; }
+.admin-nav [aria-current] { background: var(--fill); color: var(--ink); font-weight: 600; }
+.admin-tiles { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); } .admin-tiles .card { gap: 2px; } .admin-tiles b { font-size: 1.5rem; letter-spacing: -.02em; }
+.admin-tools { display: grid; gap: 12px; }
+.tenant-list { padding: 4px 16px; } .tenant-list table { width: 100%; min-width: 0; font-size: .9375rem; }
+.tenant-list th, .tenant-list td { padding: 12px 16px 12px 0; vertical-align: middle; font-weight: 400; } .tenant-list tr > :last-child { padding-right: 0; }
+.tenant-list thead th { border-top: 0; padding-block: 0; white-space: nowrap; } .tenant-list thead button { min-height: 44px; font-size: .8125rem; color: var(--soft); } .tenant-list [aria-sort] button { color: var(--ink); font-weight: 600; }
+.tenant-list .num { text-align: right; } .tenant-list td > span, .tenant-list td > .num { display: block; text-align: left; } .admin .langs button { padding: 0 14px; } .tenant-list tbody th > span { display: block; max-width: 34ch; }
+.tenant-list tbody button { font-weight: 600; text-align: left; overflow-wrap: anywhere; min-height: 24px; } .tenant-list tbody tr { cursor: pointer; }
+@media (hover: hover) { .tenant-list tbody tr:hover button { text-decoration: underline; text-underline-offset: 3px; } }
+.halves { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); align-items: start; } .advice form { padding: 0; } .advice .halves, .advice .halves > div { display: grid; gap: 24px; grid-template-columns: minmax(0, 1fr); } #aiform h3 { font-size: 1rem; }
+@media (min-width: 860px) { .halves, .advice .halves { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 32px; } .admin-tools { grid-template-columns: minmax(240px, 1fr) auto; } .wide-sheet { max-width: 960px; } }
+@media (max-width: 859px) { .tenant-list :is(th, td):is(:nth-child(3), :nth-child(4), :nth-child(5), :nth-child(7)) { display: none; } .tenant-list :is(th, td):nth-child(6) { padding-right: 0; } .tenant-list table { table-layout: fixed; } .tenant-list th:nth-child(6) { width: 27%; } .tenant-list thead th { white-space: normal; } .tenant-list tbody th > span { max-width: 100%; } }

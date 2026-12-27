@@ -114,7 +114,7 @@ CARD_PAYMENT,Current,2026-11-10 09:00:00,2026-11-10 09:00:00,Mystery Shop 9,-7.0
 test('Revolut statement: parse, suggest, import twice, learn', async () => {
   const { items, skipped } = readStatement(parseCsv(CSV));
   assert.equal(items.length, 8);
-  assert.deepEqual(skipped, { unfinished: 1, savings: 1 });
+  assert.deepEqual(skipped, { unfinished: 1, savings: 1, repeated: 0 });
   assert.notEqual(items[0].key, items[1].key);
   assert.equal(items[4].value, -10150);
   const e = client('7');
@@ -519,10 +519,10 @@ test('password strength', () => {
 });
 
 test('every phrase has a Russian translation', () => {
-  const read = (f) => readFileSync(new URL(f, import.meta.url), 'utf8'), missing = new Set(), app = read('../public/app.js');
+  const read = (f) => readFileSync(new URL(f, import.meta.url), 'utf8'), missing = new Set(), pages = ['app', 'ui', 'admin'].map((f) => read(`../public/${f}.js`));
   const need = (k) => { if (!RU[k] && !['Moneytrail', 'Revolut'].includes(k)) missing.add(k); };
-  const plainText = /^(\/api|\?|&#|moneytrail-|[mc]\{0\}$|(expense|saving):|.*T12:00$)/;
-  for (const t of templates(app)) eachPhrase(withHoles(t.parts), (k) => { if (t.tag) need(k); else if (!plainText.test(k)) missing.add(`untagged: ${k}`); });
+  const plainText = /^(\/api|\?|&#|moneytrail-|[mc]\{0\}$|(expense|saving):|aria-sort=|\[data-|.*T12:00$)/;
+  for (const t of pages.flatMap(templates)) eachPhrase(withHoles(t.parts), (k) => { if (t.tag) need(k); else if (!plainText.test(k)) missing.add(`untagged: ${k}`); });
   const server = read('../lib/app.js');
   for (const [, m] of read('../lib/analyses.js').matchAll(/error: '([^']+)'/g)) need(m);
   for (const [, m] of server.matchAll(/(?:bad\(|HttpError\(\d+, |message = |1440, )'([^']+)'/g)) need(m);
@@ -760,7 +760,7 @@ test('free plan: ten AI answers a month, Plus and admins are not capped', async 
 
 test('the AI provider is named on the privacy page only', () => {
   const read = (f) => readFileSync(new URL(`../public/${f}`, import.meta.url), 'utf8');
-  for (const f of ['app.js', 'ru.js', 'index.html', 'advice.js', 'names.js']) assert.doesNotMatch(read(f), /deepseek/i, f);
+  for (const f of ['app.js', 'ui.js', 'admin.js', 'ru.js', 'index.html', 'admin.html', 'advice.js', 'names.js']) assert.doesNotMatch(read(f), /deepseek/i, f);
   assert.match(read('privacy.html'), /DeepSeek/);
 });
 
@@ -987,7 +987,105 @@ test('Stripe refund and cancel requests', async () => {
 test('every screen the app can open exists', () => {
   const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
   const screens = /\$\{\{ ([\w, ]+) \}\[S\.tab\]\(\)\}/.exec(app)[1].split(', ');
-  assert.ok(screens.length > 6);
+  assert.ok(screens.length > 5);
   assert.deepEqual(screens.filter((s) => !new RegExp(`^function ${s}\\(`, 'm').test(app)), []);
   assert.deepEqual([...app.matchAll(/data-tab="(\w+)"/g)].map((m) => m[1]).filter((t) => !screens.includes(t)), []);
+});
+
+test('the admin page is separate: its own address, its own code, nothing for others', async () => {
+  const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8'), admin = read('public/admin.js'), app = read('public/app.js');
+  assert.ok(JSON.parse(read('vercel.json')).rewrites.some((r) => r.source === '/admin' && r.destination === '/admin.html'));
+  assert.match(read('public/admin.html'), /src="\/admin\.js"/);
+  // Every address the page calls is either the login or closed to people who are not admins.
+  const calls = new Set([...admin.matchAll(/api\('(\w+)', '([\w-]+)'/g)].map((m) => `${m[1]} ${m[2]}`));
+  for (const r of ['accounts', 'usage', 'ai-daily', 'pay-pages']) { assert.ok(admin.includes(`'${r}'`)); calls.add(`GET ${r}`); }
+  for (const c of ['POST login', 'POST logout']) assert.ok(calls.delete(c), c);
+  const h = createApp(q, {});
+  let cookie = '';
+  const u = async (method, route, body = {}) => { const r = await h({ method, route, body, query: new URLSearchParams(), cookieHeader: cookie, ip: '88', contentType: 'application/json' }); if (r.setCookie) cookie = r.setCookie.split(';')[0]; return r; };
+  for (const c of calls) assert.equal((await u(...c.split(' '))).status, 401, c);
+  await u('POST', 'signup', { username: 'not.an.admin', password: pw });
+  assert.ok(calls.size > 9);
+  for (const c of calls) assert.equal((await u(...c.split(' '))).status, 403, c);
+  // The app itself no longer carries the admin screens.
+  for (const r of ['accounts', 'usage', 'ai-daily', 'pay-pages', 'ai-limits', 'revert']) assert.doesNotMatch(app, new RegExp(`'${r}'`), r);
+  // Names that are used but neither imported nor defined would only fail when a button is pressed.
+  const shared = [...read('public/ui.js').matchAll(/^export (?:async )?(?:const|function) ([\w$]+)/gm)].map((m) => m[1]);
+  assert.ok(shared.length > 20);
+  for (const [name, src] of [['app.js', app], ['admin.js', admin]]) {
+    const imported = /import \{([^}]+)\} from '\.\/ui\.js'/.exec(src)[1].split(',').map((x) => x.trim()), rest = src.replace(/^import .*$/gm, '');
+    for (const x of shared) {
+      const used = new RegExp(`(?<![\\w$.'-])${x === '$' ? '\\$' : x}\\(`).test(rest);
+      if (used) assert.ok(imported.includes(x) || new RegExp(`(const|let|function) ${x}\\b|, ${x} = `).test(rest), `${name} uses ${x}`);
+    }
+    assert.deepEqual(imported.filter((x) => !shared.includes(x)), [], name);
+  }
+});
+
+test('duplicates are not accepted, real repeats are', async () => {
+  const h = createApp(q, {});
+  let cookie = '';
+  const u = async (method, route, body = {}, query = '') => { const r = await h({ method, route, body, query: new URLSearchParams(query), cookieHeader: cookie, ip: '89', contentType: 'application/json' }); if (r.setCookie) cookie = r.setCookie.split(';')[0]; return r; };
+  await u('POST', 'signup', { username: 'twice', password: pw });
+  const all = async () => (await u('GET', 'transactions', {}, 'month=all')).body;
+  const typed = (o) => u('POST', 'transactions', { kind: 'expense', amount: 450, currency: 'EUR', date: '2026-12-10', note: '', ...o });
+  const row = (at, description, value, o = {}) => ({ kind: value < 0 ? 'expense' : 'income', amount: Math.abs(value), currency: 'EUR', date: at.slice(0, 10), note: description, merchant: description.toLowerCase(), key: `${at}|${description}|${value}|EUR|Current|0`, ...o });
+  const send = async (rows, o = {}) => (await u('POST', 'import', { batch: randomUUID(), rows, ...o })).body;
+  const check = async (rows, others) => (await u('POST', 'import-check', { items: rows.map((r) => ({ key: r.key, value: r.kind === 'income' ? r.amount : -r.amount, currency: r.currency, date: r.date })), others })).body.map((d) => d.why);
+
+  // Typed twice: refused until the user insists. A different note or day is a different payment.
+  assert.ok((await typed({ note: 'Coffee' })).body.id);
+  assert.equal((await typed({ note: 'coffee' })).body.twin.note, 'Coffee');
+  assert.ok((await typed({})).body.twin);
+  assert.equal((await all()).length, 1);
+  assert.ok((await typed({ note: 'Lunch' })).body.id);
+  assert.ok((await typed({ note: 'Coffee', date: '2026-12-11' })).body.id);
+  assert.ok((await typed({ note: 'Coffee', again: true })).body.id);
+  assert.equal((await all()).length, 4);
+
+  // Typed first, imported later: one payment, which keeps the user's note.
+  await typed({ amount: 2300, note: 'Birthday dinner' });
+  const bank = [row('2026-12-10 19:30:00', 'Bistro', -2300), row('2026-12-10 21:00:00', 'Bistro', -2300)];
+  assert.deepEqual(await check(bank), ['typed']); // one entry answers for one payment
+  assert.equal((await send(bank)).added, 1);
+  assert.deepEqual((await all()).filter((t) => t.amount === 2300).map((t) => t.note).sort(), ['Birthday dinner', 'Bistro']);
+  assert.deepEqual(await check(bank), ['saved', 'saved']);
+  assert.equal((await send(bank)).added, 0);
+  // Imported first, typed later.
+  assert.equal((await typed({ amount: 2300, note: 'dinner' })).body.twin.note, 'Birthday dinner');
+  // Cash never shows up at the bank, so it is not the same payment. The user can also insist.
+  await typed({ amount: 700, note: 'Market', cash: true });
+  assert.equal((await send([row('2026-12-10 10:00:00', 'Kiosk', -700)])).added, 1);
+  await typed({ amount: 810, note: 'Taxi' });
+  assert.equal((await send([row('2026-12-10 10:05:00', 'Cab', -810, { again: true })])).added, 1);
+
+  // The same payment from a statement in another language or format, a second off.
+  const first = row('2026-12-12 08:00:01', 'To Ann Lee', -5000);
+  await send([first]);
+  const other = row('2026-12-12 08:00:02', 'Кому: Ann Lee', -5000);
+  assert.deepEqual(await check([other]), ['bank']);
+  assert.equal((await send([other])).added, 0);
+  // Deleted stays deleted, whichever statement it comes back in.
+  await u('DELETE', 'transactions', { id: (await all()).find((t) => t.amount === 5000).id });
+  assert.equal((await send([other])).added, 0);
+  // A purchase and its round-up share the second and the amount: both count, even when one was already saved.
+  const buy = row('2026-12-13 16:45:06', 'Bakery', -100), spare = row('2026-12-13 16:45:06', 'Spare change', -100, { kind: 'saving' });
+  assert.equal((await send([buy])).added, 1);
+  assert.deepEqual(await check([buy, spare]), ['saved']);
+  assert.equal((await send([spare], { others: [buy.key] })).added, 1);
+  // Undoing an import never removes what the user typed.
+  await typed({ amount: 990, note: 'Mine', date: '2026-12-15' });
+  const batch = randomUUID();
+  await u('POST', 'import', { batch, rows: [row('2026-12-15 09:00:00', 'Shop', -990)] });
+  await u('DELETE', 'import', { id: batch });
+  assert.ok((await all()).some((t) => t.note === 'Mine'));
+  // Nobody else's payments are compared.
+  cookie = '';
+  await u('POST', 'signup', { username: 'twice.other', password: pw });
+  assert.deepEqual(await check([...bank, first]), []);
+
+  // The same row listed twice in one file. A second real payment has another balance.
+  const file = (rows) => readStatement([['Type', 'Product', 'Started Date', 'Completed Date', 'Description', 'Amount', 'Fee', 'Currency', 'State', 'Balance'], ...rows.map((b) => ['CARD_PAYMENT', 'Current', '2026-12-10 10:00:00', '2026-12-11 10:00:00', 'Bus', '-1.50', '0.00', 'EUR', 'COMPLETED', b])]);
+  assert.deepEqual([file(['10.00', '10.00', '8.50']).items.length, file(['10.00', '10.00', '8.50']).skipped.repeated], [2, 1]);
+  assert.equal(file(['', '']).items.length, 2); // no balance to tell them apart, so nothing is dropped
 });

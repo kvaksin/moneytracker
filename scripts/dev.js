@@ -40,7 +40,7 @@ http.createServer(async (req, res) => {
     return serve(handle, req, res);
   }
   try {
-    const file = join(pub, normalize(path === '/' ? '/index.html' : path));
+    const file = join(pub, normalize(path === '/' ? '/index.html' : path === '/admin' ? '/admin.html' : path));
     res.setHeader('Content-Type', types[extname(file)] ?? 'application/octet-stream');
     res.end(await readFile(file));
   } catch { res.statusCode = 404; res.end('Not found'); }
