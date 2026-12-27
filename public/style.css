@@ -134,6 +134,8 @@ a.btn { display: inline-grid; place-items: center; text-decoration: none; }
 .home .lead { font-size: 1.125rem; max-width: 34em; }
 .home .pitch { display: grid; gap: 20px; align-content: center; } .home .go { display: grid; gap: 10px; justify-items: start; }
 .home .go .btn, .home .end .btn { padding: 0 28px; justify-self: start; }
+.pair2 { display: flex; flex-wrap: wrap; gap: 10px; } .home .go .btn.quiet { padding: 0 20px; }
+.found ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } .found li { display: grid; align-content: start; } .found li b { font-size: 1.375rem; white-space: normal; }
 .home .why p { max-width: 38em; font-size: 1.0625rem; }
 .example { margin: 0; display: grid; gap: 12px; } .example figcaption { text-align: center; }
 .ex-row { display: grid; gap: 6px; } .ex-row .track { display: block; }
@@ -150,10 +152,10 @@ a.btn { display: inline-grid; place-items: center; text-decoration: none; }
 .compare thead :nth-child(n+2):is(th) { width: 27%; } .compare tr > :last-child { background: var(--fill); }
 .compare tbody + tbody tr:first-child > * { border-top: 2px solid var(--ink); }
 .hide { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-footer .langs { display: none; }
+footer .langs.up { display: none; } .admin footer .langs.up { display: block; }
 .home footer { border-top: 1px solid var(--line); padding-top: 16px; }
 @media (min-width: 800px) { .landing { padding-top: 32px; } .home { gap: 96px; } .home .hero { grid-template-columns: 1.25fr 1fr; gap: 64px; padding-top: 24px; } .steps { grid-template-columns: repeat(3, 1fr); gap: 32px; } .steps li { padding: 48px 0 0; } }
-@media (max-width: 480px) { .home .brand .langs { display: none; } footer .langs { display: inline-grid; margin-top: 16px; } .compare { font-size: .875rem; } .compare :is(th, td) { padding: 10px 6px; } .compare thead span { font-size: .8125rem; } .compare thead :nth-child(n+2):is(th) { width: 29%; } }
+@media (max-width: 480px) { .home .brand .langs { display: none; } footer .langs.up { display: inline-block; margin-top: 16px; } .compare { font-size: .875rem; } .compare :is(th, td) { padding: 10px 6px; } .compare thead span { font-size: .8125rem; } .compare thead :nth-child(n+2):is(th) { width: 29%; } }
 
 #toast { position: fixed; left: 50%; bottom: calc(92px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--ink); color: var(--bg); border-radius: 12px; padding: 12px 16px; display: none; gap: 16px; width: max-content; max-width: calc(100vw - 32px); z-index: 5; }
 #toast.on { display: flex; }
@@ -170,7 +172,6 @@ footer .langs { display: none; }
 [hidden] { display: none !important; }
 
 .brand .langs { margin-left: auto; font-size: .875rem; }
-.brand .langs button { padding: 0 12px; }
 
 .strength { display: grid; gap: 6px; font-size: .8125rem; }
 .strength:empty { display: none; }
@@ -243,7 +244,7 @@ main.admin { max-width: 1200px; padding-bottom: calc(40px + env(safe-area-inset-
 .tenant-list { padding: 4px 16px; } .tenant-list table { width: 100%; min-width: 0; font-size: .9375rem; }
 .tenant-list th, .tenant-list td { padding: 12px 16px 12px 0; vertical-align: middle; font-weight: 400; } .tenant-list tr > :last-child { padding-right: 0; }
 .tenant-list thead th { border-top: 0; padding-block: 0; white-space: nowrap; } .tenant-list thead button { min-height: 44px; font-size: .8125rem; color: var(--soft); } .tenant-list [aria-sort] button { color: var(--ink); font-weight: 600; }
-.tenant-list .num { text-align: right; } .tenant-list td > span, .tenant-list td > .num { display: block; text-align: left; } .admin .langs button { padding: 0 14px; } .tenant-list tbody th > span { display: block; max-width: 34ch; }
+.tenant-list .num { text-align: right; } .tenant-list td > span, .tenant-list td > .num { display: block; text-align: left; } .tenant-list tbody th > span { display: block; max-width: 34ch; }
 .tenant-list tbody button { font-weight: 600; text-align: left; overflow-wrap: anywhere; min-height: 24px; } .tenant-list tbody tr { cursor: pointer; }
 @media (hover: hover) { .tenant-list tbody tr:hover button { text-decoration: underline; text-underline-offset: 3px; } }
 .halves { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); align-items: start; } .advice form { padding: 0; } .advice .halves, .advice .halves > div { display: grid; gap: 24px; grid-template-columns: minmax(0, 1fr); } #aiform h3 { font-size: 1rem; }
@@ -274,6 +275,31 @@ textarea { font: inherit; font-size: 16px; color: inherit; width: 100%; padding:
 .verdict .left-over { font-size: 1.75rem; letter-spacing: -.02em; }
 .wrap { overflow-wrap: anywhere; } p.wrap { white-space: pre-line; }
 
+.langs { position: relative; justify-self: start; width: fit-content; font-size: .9375rem; color: var(--ink); text-align: left; }
+.langs summary, .langs button { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 14px; border-radius: 12px; cursor: pointer; white-space: nowrap; } .langs summary { list-style: none; text-decoration: none; background: var(--fill); font-weight: 600; } .langs summary::-webkit-details-marker { display: none; }
+.langs > div { position: absolute; z-index: 4; top: calc(100% + 6px); left: 0; min-width: 100%; padding: 4px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); box-shadow: 0 8px 24px rgb(0 0 0 / .16); } .langs.up > div { top: auto; bottom: calc(100% + 6px); } .brand .langs > div { left: auto; right: 0; }
+.langs button { width: 100%; } .langs button:hover, .langs [aria-current] { background: var(--fill); } .langs [aria-current] { font-weight: 600; }
+.flag { width: 21px; height: 14px; border-radius: 3px; flex: none; box-shadow: 0 0 0 1px rgb(0 0 0 / .15); }
+
+/* reports */
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; } .key { display: inline-block; width: 16px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
+.tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; } .tiles b { display: block; font-size: 1.375rem; }
+.app .top:has([data-span]) { display: grid; gap: 12px; }
+.chart { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 10px; font-size: .75rem; color: var(--soft); padding-top: 8px; }
+.chart .axis { position: relative; min-width: 44px; height: 170px; } .chart .axis span { position: absolute; right: 0; transform: translateY(50%); white-space: nowrap; }
+.chart .plot { position: relative; height: 170px; } .chart hr { position: absolute; inset-inline: 0; margin: 0; border: 0; height: 1px; background: var(--line); } .chart hr.zero { background: var(--soft); opacity: .6; }
+.slots, .names, .hits { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); } .slots, .hits { position: absolute; inset: 0; }
+.slot { position: relative; display: flex; justify-content: center; gap: 2px; border-radius: 6px; } .slot:hover, .slot:focus-visible { background: color-mix(in srgb, var(--soft) 12%, transparent); }
+.slot i { position: relative; width: min(20px, 34%); border-radius: 4px 4px 0 0; align-self: flex-start; position: absolute; } .slot i.neg { border-radius: 0 0 4px 4px; }
+.slot i:only-child { left: 50%; translate: -50% 0; } .slot i:first-child:not(:only-child) { right: calc(50% + 1px); } .slot i:last-child:not(:only-child) { left: calc(50% + 1px); }
+.names { grid-column: 2; text-align: center; } .names span { overflow: hidden; } .names.ends { display: flex; justify-content: space-between; }
+.chart .mark { position: absolute; inset-inline: 0; border-top: 1.5px dashed var(--soft); pointer-events: none; } .key.dashed { height: 0; border-top: 1.5px dashed var(--soft); border-radius: 0; background: none; }
+.plot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; } .plot path { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; } .plot .usual { stroke: color-mix(in srgb, var(--soft) 60%, var(--card)); } .plot .now { stroke: var(--out); }
+.plot .end { position: absolute; width: 12px; height: 12px; margin: -6px; border-radius: 50%; background: var(--out); border: 2px solid var(--card); } .hits i:hover { border-left: 1px solid var(--soft); }
+#tip { position: fixed; z-index: 5; padding: 8px 12px; border-radius: 10px; background: var(--ink); color: var(--bg); font-size: .8125rem; white-space: pre-line; pointer-events: none; font-variant-numeric: tabular-nums; } #tip[hidden] { display: none; } #tip::first-line { font-weight: 600; }
+.cat[aria-pressed=true] { background: var(--fill); box-shadow: 0 0 0 6px var(--fill); border-radius: 4px; } .cat.plain { grid-template-columns: minmax(0, 1fr); padding: 9px 0; } .cat.plain > * { grid-column: 1; }
+.scroll { overflow-x: auto; } .scroll table { min-width: 480px; } .scroll :is(th, td):not(:first-child) { text-align: right; }
+
 /* ---------- computers: side menu and columns. The markup for these comes from app.js, so phones never get it ---------- */
 @media (min-width: 1000px) {
   nav.side { position: fixed; inset: 0 auto 0 0; width: 232px; padding: 24px 16px; background: var(--card); border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 16px; overflow-y: auto; }
@@ -291,9 +317,11 @@ textarea { font: inherit; font-size: 16px; color: inherit; width: 100%; padding:
   .app .month { justify-content: flex-start; gap: 4px; } .app .month h1 { min-width: 9.5em; text-align: center; }
   .app .card { padding: 20px; } .app .card.list { padding: 4px 20px; }
   .app .card > .btn, .app .group > .btn, .app details > .btn { justify-self: start; min-height: 42px; }
+  .found ul { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .app .summary { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); align-items: center; gap: 32px; } .app .summary .stats b { font-size: 1.375rem; }
   .app .split { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 20px; align-items: start; }
   .app .split > div { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); }
+  .app .split.even { grid-template-columns: repeat(2, minmax(0, 1fr)); } .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); } .chart :is(.axis, .plot) { height: 220px; } .app .top:has([data-span]) { display: flex; } .app .top .seg:has([data-span]) { min-width: 330px; }
   .app .trend .cols { height: 150px; } .app .trend .cols i { width: 22px; }
 
   /* activity: one line per payment, categories beside it */

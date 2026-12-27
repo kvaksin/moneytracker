@@ -4,19 +4,20 @@ import { MAX_NAMES, canSend, looksLikePerson } from './names.js';
 import { analyse, categoryIn } from './advice.js';
 import { findPayments, foundTotals } from './find.js';
 import { afford } from './afford.js';
+import { axis, report } from './report.js';
 import { brandBar, homePage } from './home.js';
-import { $, CURRENCIES, addPersonSheet, api, attempt, caps, esc, head, iso, langButtons, monthName, on, onSubmit, openSheet, personSheet, saveCsv, sheet, shortDate, sum, toast, today } from './ui.js';
+import { $, CURRENCIES, addPersonSheet, api, attempt, caps, esc, head, iso, langMenu, monthName, on, onSubmit, openSheet, personSheet, saveCsv, sheet, shortDate, sum, toast, today } from './ui.js';
 
 const app = $('#app');
 const KIND = { expense: tr`Spent`, income: tr`Income`, saving: tr`Put aside` };
 const shift = (month, n) => { const [y, m] = month.split('-').map(Number); return iso(new Date(y, m - 1 + n, 1)).slice(0, 7); };
 const dayName = (d) => d === today() ? tr`Today` : caps(new Date(`${d}T12:00`).toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'long', ...(d.slice(0, 4) === today().slice(0, 4) ? {} : { year: 'numeric' }) }).replace(/\s+г\.$/, ''));
 
-const S = { data: null, tab: 'overview', month: today().slice(0, 7), cur: 'EUR', tx: [], filter: null, find: null, all: null, review: null, auth: null, check: null, chat: [], analyses: {}, ideas: null };
+const S = { data: null, tab: 'overview', month: today().slice(0, 7), cur: 'EUR', tx: [], filter: null, find: null, all: null, review: null, auth: null, check: null, chat: [], analyses: {}, ideas: null, span: 6, repcat: null };
 
 const money = (cents, cur = S.cur) => sum(cents, cur);
 async function refresh() {
-  const [data, tx, check, all] = await Promise.all([api('GET', 'bootstrap'), api('GET', 'transactions', null, `?month=${S.month}`), api('GET', 'checkup', null, `?today=${today()}`), S.find && api('GET', 'transactions', null, '?month=all')]);
+  const [data, tx, check, all] = await Promise.all([api('GET', 'bootstrap'), api('GET', 'transactions', null, `?month=${S.month}`), api('GET', 'checkup', null, `?today=${today()}`), (S.find || S.tab === 'reports') && api('GET', 'transactions', null, '?month=all')]);
   if (!S.data) S.cur = data.user.currency;
   for (const c of data.categories) c.name = shownName(c.name);
   on.account = data.user.id;
@@ -50,7 +51,7 @@ const monthKind = (m, k) => total((t) => t.month === m && t.kind === k);
 
 /* ---------- screens ---------- */
 const ICON = {
-  overview: '<path d="M4 20V10m5 10V4m5 16v-7m5 7V8"/>', activity: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
+  overview: '<path d="M4 20V10m5 10V4m5 16v-7m5 7V8"/>', reports: '<path d="M4 4v16h16M8 14l4-4 3 3 5-6"/>', activity: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
   categories: '<path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/>', more: '<path stroke-width="3" d="M5 12h.01M12 12h.01M19 12h.01"/>', add: '<path d="M12 5v14M5 12h14"/>',
   chat: '<path d="M4 5h16v11H10l-5 4v-4H4z"/>', importer: '<path d="M12 4v11m-5-5 5 5 5-5M4 20h16"/>',
 };
@@ -62,7 +63,7 @@ desk.addEventListener('change', () => { if (S.data) render(); });
 function render() {
   if (!S.data) return renderLanding();
   const tab = (id, label) => `<button data-tab="${id}" ${S.tab === id ? 'aria-current="page"' : ''}>${svg(id)}${label}</button>`;
-  app.innerHTML = tr`${S.data.user.acting ? tr`<div class="acting" role="status"><span class="grow">You are in the account of <b>${esc(S.data.user.account)}</b> as administrator.</span><button class="btn" data-leave>Back to admin</button></div>` : ''}<main class="app" data-screen="${S.tab}">${{ overview, activity, categories, more, importer, chat, ideas }[S.tab]()}</main>
+  app.innerHTML = tr`${S.data.user.acting ? tr`<div class="acting" role="status"><span class="grow">You are in the account of <b>${esc(S.data.user.account)}</b> as administrator.</span><button class="btn" data-leave>Back to admin</button></div>` : ''}${on.demo ? demoBar() : ''}<main class="app" data-screen="${S.tab}">${{ overview, activity, reports, categories, more, importer, chat, ideas }[S.tab]()}</main>
     ${desk.matches ? sideMenu(tab) : tr`<nav class="bar"><div>${tab('overview', tr`Overview`)}${tab('activity', tr`Activity`)}
     <button class="add" data-add aria-label="Add money in or out">${svg('add')}</button>
     ${tab('categories', tr`Categories`)}${tab('more', tr`More`)}</div></nav>`}`;
@@ -70,7 +71,7 @@ function render() {
 }
 const sideMenu = (tab) => tr`<nav class="side" aria-label="Menu"><div class="brand"><img src="/icon-192.png" alt="">my$$$</div>${switcher()}
   <button class="btn" data-add>${svg('add')}<span>Add payment</span></button>
-  <div>${tab('overview', tr`Overview`)}${tab('activity', tr`Activity`)}${tab('categories', tr`Categories`)}${S.data.ai.available ? tab('chat', tr`AI chat`) : ''}${tab('importer', tr`Import Revolut`)}${tab('more', tr`More`)}</div>
+  <div>${tab('overview', tr`Overview`)}${tab('activity', tr`Activity`)}${tab('reports', tr`Reports`)}${tab('categories', tr`Categories`)}${S.data.ai.available ? tab('chat', tr`AI chat`) : ''}${on.demo ? '' : tab('importer', tr`Import Revolut`)}${tab('more', tr`More`)}</div>
   ${S.data.user.admin && !S.data.user.acting ? tr`<a href="/admin">🛠 Admin page</a>` : ''}</nav>`;
 const monthHeader = () => tr`<div class="month"><button data-month="-1" aria-label="Previous month">‹</button>
   <h1>${esc(monthName(S.month))}</h1>
@@ -94,8 +95,8 @@ function overview() {
       <p class="left-over num">${money(Math.abs(left))}</p></div>
       <div class="stats">${[['income', tr`In`, inn], ['expense', tr`Out`, out], ['saving', tr`Put aside`, saved]].map(([k, l, n]) =>
         `<div><span class="soft small"><i class="dot k-${k}"></i>${l}</span><b class="num clip">${money(n)}</b></div>`).join('')}</div></section>`;
-  if (!desk.matches) return `${switcher()}${monthHeader()}${currencyTabs()}${summary}${watchCard()}${forecast()}${billsCard()}${checkup()}${tips()}${whereItWent(out)}${goals()}${trend()}`;
-  return `<div class="top">${monthHeader()}${currencyTabs()}</div>${summary}
+  if (!desk.matches) return `${switcher()}${demoFound()}${monthHeader()}${currencyTabs()}${summary}<button class="btn quiet" data-tab="reports">${tr`📊 Reports and charts`}</button>${watchCard()}${forecast()}${billsCard()}${checkup()}${tips()}${whereItWent(out)}${goals()}${trend()}`;
+  return `${demoFound()}<div class="top">${monthHeader()}${currencyTabs()}</div>${summary}
     <div class="split"><div>${whereItWent(out)}${trend()}${checkup()}${tips()}</div><div>${forecast()}${watchCard()}${billsCard()}${goals()}</div></div>`;
 }
 function whereItWent(out) {
@@ -144,19 +145,45 @@ function watchCard() {
 }
 /** Monthly bills of the next 30 days, with payday in between. */
 function billsCard() {
-  const list = S.check.upcoming, f = S.check.forecast;
-  if (!onThisMonth() || !list.length) return '';
+  const list = S.check.upcoming, hidden = S.check.hiddenBills, f = S.check.forecast;
+  if (!onThisMonth()) return '';
   const missed = list.filter((b) => b.missed), next = list.filter((b) => !b.missed), add = (l) => l.reduce((n, b) => n + b.amount, 0);
   const pay = f && !f.late && f.date >= today() ? f : null, before = pay && next.filter((b) => b.date < pay.date);
-  const row = (b) => `<div class="row line"><span class="grow"><span class="clip" style="display:block">${esc(spell(b.merchant))}</span><span class="small soft">${esc(dayName(b.date))}</span></span><b class="num">${money(b.amount)}</b></div>`;
+  const row = (b) => tr`<button class="tx row" data-bill="${list.indexOf(b)}"><span class="grow"><span class="clip" style="display:block">${esc(billName(b))}</span><span class="small soft">${esc(dayName(b.date))}${b.added ? tr` · added by you` : b.edited ? tr` · changed by you` : ''}</span></span><b class="num">${money(b.amount)}</b><span class="soft" aria-hidden="true">›</span></button>`;
   const rows = next.map((b) => [b.date, row(b)]);
   if (pay && next.some((b) => b.date >= pay.date)) rows.push([pay.date, tr`<div class="row line payday"><span class="grow">💰 <b>Salary</b><span class="small soft" style="display:block">${esc(dayName(pay.date))}</span></span><b class="num">+${money(pay.amount)}</b></div>`]);
   rows.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
   const first = rows.length > 6 ? 5 : 6; // never hide a single row
-  return tr`<section class="card"><div><h2>Upcoming bills</h2><p class="small soft">Payments that repeat every month. Dates and amounts are estimates from the last ones.</p></div>
+  return tr`<section class="card"><div><h2>Upcoming bills</h2><p class="small soft">${list.length ? tr`Payments that repeat every month, estimated from the last ones. Tap one to change it.` : tr`No regular bills found yet. They show up after two months, or you can add one.`}</p></div>
     ${next.length ? tr`<div><p class="soft">${pay ? tr`Due before your salary` : tr`Due in the next 30 days`}</p><p class="left-over num">${money(add(before ?? next))}</p></div>
     <div>${rows.slice(0, first).map((r) => r[1]).join('')}</div>${rows.length > first ? tr`<details><summary>Show ${rows.length - first} more</summary><div>${rows.slice(first).map((r) => r[1]).join('')}</div></details>` : ''}` : ''}
-    ${missed.length ? tr`<details><summary>Expected but not recorded: ${missed.length}</summary><div>${missed.map(row).join('')}</div><p class="small soft">They may be paid already. Import a new statement to check.</p></details>` : ''}</section>`;
+    ${missed.length ? tr`<details><summary>Expected but not recorded: ${missed.length}</summary><div>${missed.map(row).join('')}</div><p class="small soft">They may be paid already. Import a new statement to check.</p></details>` : ''}
+    ${hidden.length ? tr`<details><summary>Hidden bills: ${hidden.length}</summary><div>${hidden.map((b, i) => tr`<div class="row line"><span class="grow"><span class="clip" style="display:block">${esc(billName(b))}</span><span class="small soft">${b.ended ? tr`Cancelled` : tr`Not a bill`}</span></span><button class="link small" data-billback="${i}">Show again</button></div>`).join('')}</div></details>` : ''}
+    <button class="btn quiet" data-bill="new">Add a bill</button></section>`;
+}
+const billName = (b) => (b.name && b.name !== b.merchant ? b.name : spell(b.merchant));
+function billSheet(b) {
+  const cur = S.data.user.currency, last = iso(new Date(Date.now() + 365 * 864e5)), start = b && b.date >= today() ? b.date : today();
+  const shops = b ? [] : [...new Set(S.tx.filter((t) => t.kind === 'expense' && t.note && !t.own).map((t) => t.note))].slice(0, 80);
+  openSheet(tr`<form>${head(b ? billName(b) : tr`Add a bill`)}
+    ${b ? '' : tr`<label class="field">Name<input name="name" maxlength="60" required autocomplete="off" list="shops"></label><datalist id="shops">${shops.map((s) => `<option value="${esc(s)}"></option>`).join('')}</datalist><p class="small soft">Use the name on your bank statement, so the app recognises the payment when it comes.</p>`}
+    <div class="two"><label class="field">Amount in ${esc(cur)}<input name="amount" inputmode="decimal" autocomplete="off" maxlength="12" required value="${b ? (b.amount / 100).toFixed(2) : ''}"></label>
+      <label class="field">Next payment on<input name="date" type="date" required min="${today()}" max="${last}" value="${start}"></label></div>
+    <p class="small soft">It repeats every month. Your forecast and “Can I afford it?” use these numbers.</p>
+    <p class="error" role="alert"></p><button class="btn" type="submit">Save</button>
+    ${!b ? '' : b.added ? tr`<button type="button" class="btn danger" data-forget>Delete this bill</button>` : tr`${b.edited ? tr`<button type="button" class="btn quiet" data-forget>Use the app’s estimate</button>` : ''}
+      <button type="button" class="btn quiet" data-hide="ended">I cancelled it</button><button type="button" class="btn quiet" data-hide="not">It isn’t a bill</button>
+      <p class="small soft">Cancelled bills are no longer expected. If it isn’t a bill, its payments count as everyday spending.</p>`}</form>`);
+  const form = $('form', sheet), done = async (text) => { sheet.close(); await refresh(); toast(text); };
+  onSubmit(form, async (x) => {
+    const merchant = b ? b.merchant : merchantKey(x.name);
+    if (!b && S.check.upcoming.some((o) => o.merchant === merchant)) throw new Error(tr`You already have a bill with that name`);
+    await api('PUT', 'bills', { merchant, ...(b ? {} : { name: x.name, isNew: true }), amount: Math.abs(toCents(x.amount)) || null, date: x.date, today: today() });
+    await done(tr`Saved`);
+  });
+  const forget = $('[data-forget]', form);
+  if (forget) forget.onclick = () => attempt(async () => { if (b.added && !confirm(tr`Delete this bill?`)) return; await api('DELETE', 'bills', { merchant: b.merchant }); await done(b.added ? tr`Deleted` : tr`The app’s estimate is back`); });
+  form.querySelectorAll('[data-hide]').forEach((el) => { el.onclick = () => attempt(async () => { await api('PUT', 'bills', { merchant: b.merchant, hide: el.dataset.hide, today: today() }); await done(tr`Hidden. You can bring it back under Upcoming bills.`); }); });
 }
 function affordSheet() {
   const f = S.check.forecast, cur = S.data.user.currency;
@@ -386,7 +413,7 @@ function tips() {
     <button class="btn quiet" data-ai="get">${list ? tr`🔄 Update my advice` : tr`✨ Get AI advice`}</button>
     <div><h3>Look closer</h3></div>
     <div class="tiles">${Object.entries(ANALYSES).map(([id, [emoji, name, hint]]) => `<button class="btn quiet" data-analysis="${id}"><span aria-hidden="true">${emoji}</span><b>${name}</b><span class="small soft">${hint}</span></button>`).join('')}</div>
-    <p class="small soft">Sends totals per category, how many payments they hold and your salary forecast to an external AI service outside the EU. It never sends your name, notes, shops, a list of your payments, or the names of categories you created. <a href="/privacy.html">Privacy</a></p>
+    <p class="small soft">Sends totals per category, how many payments they hold and your salary forecast to an external AI service outside the EU. It never sends your name, notes, shops, a list of your payments, or the names of categories you created. <a href="/privacy.html${LANG === 'en' ? '' : `#${LANG}`}">Privacy</a></p>
     ${left === null ? '' : tr`<p class="small">${left} of ${of} AI requests left this month. ${S.data.user.plan === 'plus' ? '' : tr`<button class="link" data-plans>See Plus</button>`}</p>`}
     ${on ? tr`<button class="link small soft" data-ai="off">Turn off advice and delete it</button>` : ''}</section>`;
 }
@@ -527,6 +554,84 @@ function trend() {
     }).join('')}</div></section>`;
 }
 
+/* ---------- reports: charts from the payments already on the device ---------- */
+const theReport = () => report(S.all, { span: S.span, cur: S.cur, today: today() });
+const whole = (c) => money(Math.round(c / 100) * 100).replace(/[.,]00(?!\d)/, '');
+const short = (m) => monthName(m, { month: 'short' });
+/** One group of columns per month. `cols` gives [colour, amount] pairs; amounts below zero hang under the line. */
+function columns(months, cols, tip, line = 0) {
+  const all = months.map(cols), high = Math.max(line, 0, ...all.flat().map((c) => c[1])), low = Math.max(0, ...all.flat().map((c) => -c[1]));
+  const { step } = axis(Math.max(high, low)), top = Math.max(high ? 1 : 0, Math.ceil(high / step)) * step, under = Math.ceil(low / step) * step, size = top + under || 1, y = (v) => (v + under) / size * 100;
+  const marks = Array.from({ length: Math.round(size / step) + 1 }, (_, i) => i * step - under);
+  return `<div class="chart"><div class="axis" aria-hidden="true">${marks.map((v) => `<span style="bottom:${y(v)}%">${whole(v)}</span>`).join('')}</div>
+    <div class="plot">${marks.map((v) => `<hr class="${v ? '' : 'zero'}" style="bottom:${y(v)}%">`).join('')}
+      <div class="slots">${months.map((m, i) => `<div class="slot" tabindex="0" role="img" data-tip="${esc(tip(m))}" aria-label="${esc(tip(m).replaceAll('\n', ', '))}">${all[i].map(([k, v]) => `<i class="${k}${v < 0 ? ' neg' : ''}" style="${v < 0 ? `top:${100 - y(0)}%` : `bottom:${y(0)}%`};height:${Math.abs(v) / size * 100}%"></i>`).join('')}</div>`).join('')}</div>
+      ${line ? `<div class="mark" style="bottom:${y(line)}%"></div>` : ''}</div>
+    <div class="names" aria-hidden="true">${months.map((m) => `<span>${esc(short(m.month))}</span>`).join('')}</div></div>`;
+}
+function paceChart(p) {
+  const { top, lines } = axis(Math.max(...p.now, ...p.usual)), x = (d) => (d - 1) / (p.days - 1) * 100, y = (v) => 100 - Math.max(0, v) / top * 100;
+  const path = (list) => list.map((v, i) => `${i ? 'L' : 'M'}${x(i + 1).toFixed(2)} ${y(v).toFixed(2)}`).join('');
+  const last = p.now.at(-1), gap = last - p.usual[p.day - 1], near = Math.abs(gap) < Math.max(500, p.usual[p.day - 1] * 0.03), date = (d) => shortDate(`${p.month}-${String(d).padStart(2, '0')}`);
+  const tip = (d) => [date(d), ...(d <= p.day ? [tr`This month ${whole(p.now[d - 1])}`] : []), tr`Usually ${whole(p.usual[d - 1])}`].join('\n');
+  const said = near ? tr`By ${date(p.day)} you had spent ${whole(last)}, about the same as usual.` : gap > 0 ? tr`By ${date(p.day)} you had spent ${whole(last)}, ${whole(gap)} more than usual.` : tr`By ${date(p.day)} you had spent ${whole(last)}, ${whole(-gap)} less than usual.`;
+  return tr`<section class="card"><div><h2>${esc(monthName(p.month))} day by day</h2><p class="small soft">${said}</p></div>
+    <div class="legend small soft"><span><i class="key k-expense"></i>This month</span><span><i class="key k-rest"></i>Average month</span></div>
+    <div class="chart"><div class="axis" aria-hidden="true">${lines.map((v) => `<span style="bottom:${v / top * 100}%">${whole(v)}</span>`).join('')}</div>
+      <div class="plot">${lines.map((v) => `<hr class="${v ? '' : 'zero'}" style="bottom:${v / top * 100}%">`).join('')}
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path class="usual" d="${path(p.usual)}"/><path class="now" d="${path(p.now)}"/></svg>
+        <b class="end" style="left:${x(p.day)}%;top:${y(last)}%"></b>
+        <div class="hits">${p.usual.map((_, i) => `<i data-tip="${esc(tip(i + 1))}"></i>`).join('')}</div></div>
+      <div class="names ends" aria-hidden="true"><span>${esc(date(1))}</span><span>${esc(date(p.days))}</span></div></div></section>`;
+}
+function reports() {
+  const top = tr`<div class="top"><h1>Reports</h1><div class="seg" role="group" aria-label="Period">${[3, 6, 12].map((n) => tr`<button data-span="${n}" aria-pressed="${n === S.span}">${n} months</button>`).join('')}</div>${currencyTabs()}</div>`;
+  if (!S.all) return tr`${top}<p class="soft" role="status">Loading…</p>`;
+  const r = theReport();
+  if (!r) return tr`${top}<section class="card"><h2>Nothing here yet</h2><p class="soft">Charts appear here after you add payments or import a Revolut statement.</p></section>`;
+  const { months, avg } = r, spent = months.reduce((n, m) => n + m.expense, 0), picked = r.categories.find((c) => (c.id ?? 'none') === S.repcat);
+  const label = (id) => { const c = catOf(id); return { emoji: esc(c?.emoji ?? '❔'), name: esc(c?.name ?? tr`Uncategorised`) }; };
+  const tile = (k, l, n) => `<div><span class="soft small">${k ? `<i class="dot k-${k}"></i>` : ''}${l}</span><b class="num">${n}</b></div>`;
+  const bar = (n, of) => `<span class="track" style="display:block"><i class="k-expense" style="width:${Math.max(0, n / of * 100)}%"></i></span>`;
+  const tipOf = (m) => [monthName(m.month), tr`In ${money(m.income)}`, tr`Out ${money(m.expense)}`].join('\n');
+  const by = months.map((m, i) => ({ month: m.month, n: picked ? picked.by[i] : m.expense })), usual = picked ? picked.avg : avg.expense, showAvg = r.full.length > 1 && usual > 0;
+  const range = r.full.length > 1 ? tr`Averages use full months: ${esc(monthName(r.full[0]))} to ${esc(monthName(r.full.at(-1)))}.` : r.full.length ? tr`Averages use one full month: ${esc(monthName(r.full[0]))}.` : tr`No full month is recorded yet, so averages will change.`;
+  const cards = {
+    tiles: tr`<section class="card"><div><h2>An average month</h2><p class="small soft">${range}</p></div>
+      <div class="tiles">${tile('income', tr`In`, whole(avg.income))}${tile('expense', tr`Out`, whole(avg.expense))}${tile('saving', tr`Put aside`, whole(avg.saving))}${avg.kept === null ? '' : tile('', tr`Income not spent`, `${Math.round(avg.kept * 100)}%`)}</div></section>`,
+    inout: tr`<section class="card"><h2>Income and spending</h2><div class="legend small soft"><span><i class="dot k-income"></i>In</span><span><i class="dot k-expense"></i>Out</span></div>
+      ${columns(months, (m) => [['k-income', Math.max(0, m.income)], ['k-expense', Math.max(0, m.expense)]], tipOf)}</section>`,
+    kept: tr`<section class="card"><div><h2>What you kept</h2><p class="small soft">Income minus spending. Below the line, you spent more than came in.</p></div>
+      ${columns(months, (m) => [[m.kept < 0 ? 'k-expense' : 'k-income', m.kept]], (m) => [monthName(m.month), m.kept < 0 ? tr`Overspent by ${money(-m.kept)}` : tr`Kept ${money(m.kept)}`].join('\n'))}</section>`,
+    month: tr`<section class="card" id="bymonth"><div class="row"><h2 class="grow">Spending by month: ${picked ? label(picked.id).name : tr`everything`}</h2>${picked ? tr`<button class="link small" data-repcat="all">Show all</button>` : ''}</div>${showAvg ? `<div class="legend small soft"><span><i class="key dashed"></i>${tr`Average ${whole(usual)}`}</span></div>` : ''}
+      ${columns(by, (m) => [['k-expense', Math.max(0, m.n)]], (m) => `${monthName(m.month)}\n${money(m.n)}`, showAvg ? usual : 0)}</section>`,
+    cats: tr`<section class="card"><div><h2>Categories</h2><p class="small soft">Choose one to see it by month.</p></div><div>${r.categories.map((c) => tr`<button class="cat" data-repcat="${c.id ?? 'none'}" aria-pressed="${c === picked}"><span class="emoji">${label(c.id).emoji}</span>
+      <span class="top"><span class="clip">${label(c.id).name}</span><b class="num">${money(c.sum)}</b></span><span>${bar(c.sum, r.categories[0].sum)}<span class="small soft">${c.avg >= 100 ? tr`${Math.round(c.sum / spent * 100)}% of spending, ${whole(c.avg)} a month` : tr`${Math.round(c.sum / spent * 100)}% of spending`}</span></span></button>`).join('') || tr`<p class="soft">No spending in this period.</p>`}</div></section>`,
+    changes: r.changes?.rows.length ? tr`<section class="card"><div><h2>What changed in ${esc(monthName(r.changes.month))}</h2><p class="small soft">Compared with the average of the full months before it.</p></div>
+      <div>${r.changes.rows.map((c) => tr`<div class="row line"><span class="emoji">${label(c.id).emoji}</span><span class="grow"><span class="clip" style="display:block">${label(c.id).name}</span><span class="small soft">${whole(c.now)}, usually ${whole(c.usual)}</span></span><b class="num">${c.diff > 0 ? '▲ +' : '▼ −'}${whole(Math.abs(c.diff))}</b></div>`).join('')}</div></section>` : '',
+    shops: r.shops.length ? tr`<section class="card"><div><h2>Where you spend the most</h2><p class="small soft">Choose a shop to see its payments.</p></div><div>${r.shops.map((s, i) => `<button class="cat plain" data-shop="${i}"><span class="top"><span class="clip">${esc(s.name)}</span><b class="num">${money(s.sum)}</b></span><span>${bar(s.sum, r.shops[0].sum)}<span class="small soft">${s.n === 1 ? tr`1 payment` : tr`${s.n} payments`}</span></span></button>`).join('')}</div></section>` : '',
+    largest: r.largest.length ? tr`<section class="card"><h2>Largest payments by shop</h2><div>${r.largest.map((t) => `<button class="tx row" data-tx="${t.id}"><span class="emoji">${label(t.category_id).emoji}</span><span class="grow"><span class="clip" style="display:block">${esc(t.note || label(t.category_id).name)}</span><span class="small soft">${esc(shortDate(t.date))}</span></span><b class="num">${money(t.amount)}</b></button>`).join('')}</div></section>` : '',
+    table: tr`<section class="card"><h2>All figures</h2><div class="scroll"><table><thead><tr><th>Month</th><th>In</th><th>Out</th><th>Put aside</th><th>Left over</th></tr></thead><tbody>${months.map((m) => `<tr><td>${esc(monthName(m.month))}</td>${[m.income, m.expense, m.saving, m.kept - m.saving].map((n) => `<td class="num">${money(n)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+      <button class="btn quiet" data-repcsv>Download as CSV</button></section>`,
+  };
+  const day = r.pace ? paceChart(r.pace) : '', tip = '<div id="tip" hidden></div>';
+  if (!desk.matches) return `${top}${cards.tiles}${cards.inout}${day}${cards.month}${cards.cats}${cards.changes}${cards.kept}${cards.shops}${cards.largest}${cards.table}${tip}`;
+  return `${top}${cards.tiles}<div class="split even"><div>${cards.inout}${cards.month}${cards.cats}${cards.table}</div><div>${day}${cards.kept}${cards.changes}${cards.shops}${cards.largest}</div></div>${tip}`;
+}
+function wireReports() {
+  if (!S.all) attempt(async () => { const all = await api('GET', 'transactions', null, '?month=all'); if (S.tab === 'reports') { S.all = all; render(); } });
+  const tip = $('#tip'), hide = () => { if (tip) tip.hidden = true; };
+  const show = (e) => {
+    const el = e.target.closest('[data-tip]');
+    if (!el || !tip) return hide();
+    tip.textContent = el.dataset.tip; tip.hidden = false;
+    const r = el.getBoundingClientRect(), box = tip.getBoundingClientRect();
+    tip.style.left = `${Math.min(Math.max(8, r.left + r.width / 2 - box.width / 2), document.documentElement.clientWidth - box.width - 8)}px`;
+    tip.style.top = `${Math.max(8, r.top - box.height - 6)}px`;
+  };
+  for (const el of app.querySelectorAll('.chart')) { el.onpointerover = show; el.onpointerleave = hide; el.addEventListener('focusin', show); el.addEventListener('focusout', hide); }
+}
+
 const byDay = (list) => {
   const days = new Map();
   for (const t of list) days.set(t.date, [...(days.get(t.date) ?? []), t]);
@@ -583,7 +688,7 @@ function activity() {
   const f = S.filter;
   const list = S.tx.filter((t) => t.currency === S.cur && (!f || !t.own && (t.category_id ?? 'none') === f && (f !== 'none' || t.kind === 'expense')));
   const loose = S.tx.filter((t) => t.kind === 'expense' && !t.category_id && !t.own && t.currency === S.cur).length;
-  const find = tr`<button class="btn quiet" data-find>🔍 Find payments</button>`, bring = tr`<button class="btn quiet" data-tab="importer">Import Revolut statement</button>`;
+  const find = tr`<button class="btn quiet" data-find>🔍 Find payments</button>`, bring = on.demo ? '' : tr`<button class="btn quiet" data-tab="importer">Import Revolut statement</button>`;
   const only = f ? tr`<div class="card row" style="display:flex"><span class="grow clip">${esc(f === 'none' ? '❔ Uncategorised' : `${catOf(f)?.emoji} ${catOf(f)?.name}`)} · <b class="num">${money(list.reduce((n, t) => n + t.amount, 0))}</b></span><button class="link" data-clear>Show all</button></div>` : '';
   const sort = `${!f && loose ? tr`<button class="btn quiet" data-filter="none">Show ${loose} uncategorised</button>` : ''}${S.data.ai.available && loose ? tr`<button class="btn quiet" data-ai="sort">🪄 Sort with AI</button>` : ''}`;
   const days = byDay(list) || tr`<section class="card"><p class="soft">Nothing recorded this month.</p></section>`;
@@ -612,6 +717,7 @@ function categories() {
 }
 
 function more() {
+  if (on.demo) return demoMore();
   const u = S.data.user;
   return tr`<h1>More</h1>
     ${u.admin && !u.acting ? tr`<section class="card"><h2>🛠 Admin</h2><p class="soft">All tenants, their plans, people, AI use and payments, on a page of its own. Only admins can open it.</p><a class="btn" href="/admin">Open admin page</a></section>` : ''}
@@ -619,7 +725,7 @@ function more() {
       <button class="btn" data-tab="importer">Import statement</button>
       ${S.data.imports.length ? `<div>${S.data.imports.map((b) => tr`<div class="row line"><span class="grow small">${b.n} payments<br><span class="soft">${b.first} to ${b.last}</span></span><button class="link small" data-undo="${b.id}">Remove</button></div>`).join('')}</div>` : ''}</section>
     <section class="card"><h2>On your phone</h2><p class="soft">iPhone: open this page in Safari, tap Share, then Add to Home Screen. Android: open the Chrome menu, then Add to Home screen.</p></section>
-    <section class="card"><h2>Language</h2><div class="seg" role="group" aria-label="Language">${langButtons()}</div></section>
+    <section class="card"><h2>Language</h2>${langMenu()}</section>
     <section class="card"><h2>Your data</h2><label class="field">Main currency<select id="currency">${[...new Set([u.currency, ...CURRENCIES])].map((c) => `<option ${c === u.currency ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
       <button class="btn quiet" id="export">Download everything as CSV</button></section>
     ${several() ? tr`<section class="card list"><h2>Your accounts</h2>${tenantButtons()}</section>` : ''}
@@ -631,7 +737,7 @@ function more() {
     <section class="card"><h2>💡 Feature requests</h2><p class="soft">Missing something? Send your idea and see what is planned.</p><button class="btn quiet" data-ideas>Open feature requests</button></section>
     <section class="card"><h2>Account</h2><p class="soft">Signed in as ${esc(u.username)}</p>
       ${u.acting ? '' : tr`<button class="btn quiet" id="pw">Change password</button>`}<button class="btn quiet" id="logout">Log out</button>
-      <a class="link small" href="/privacy.html">Privacy</a>
+      <a class="link small" href="/privacy.html${LANG === 'en' ? '' : `#${LANG}`}">Privacy</a>
       ${u.acting ? '' : `<button class="btn danger" id="del">${u.owner ? tr`Delete account` : removal()}</button>`}</section>`;
 }
 
@@ -862,6 +968,28 @@ function passwordSheet(del) {
   });
 }
 
+/* ---------- demo: made-up payments from lib/demo.js, shown by the real screens ---------- */
+async function startDemo() {
+  const d = await api('GET', 'demo', null, `?today=${today()}`);
+  on.demo = async (method, route, body, query) => {
+    if (route === 'transactions' && method === 'GET') { const m = new URLSearchParams(query).get('month'); return structuredClone(d.transactions.filter((t) => m === 'all' || t.date.startsWith(m))); }
+    if (method === 'GET' && d[route]) return structuredClone(d[route]);
+    if (route === 'unusual') { d.checkup.unusual = d.checkup.unusual.filter((x) => x.id !== body.id); return {}; }
+    throw new Error(tr`This is a demo, so nothing is saved. Create a free account to use your own payments.`);
+  };
+  await refresh();
+}
+const demoBar = () => tr`<div class="acting" role="status"><span class="grow"><b>Demo</b> with made-up payments. Nothing is saved.</span><a class="btn quiet" href="#home">Leave</a><a class="btn" href="#signup">Create free account</a></div>`;
+/** What the import turned into, at the top of the demo. */
+function demoFound() {
+  if (!on.demo) return '';
+  const { upcoming: bills, unusual: odd, forecast: f } = S.check, all = S.data.totals.reduce((n, t) => n + t.n, 0), box = (n, text) => `<li><b class="num">${n}</b><span class="small soft">${text}</span></li>`;
+  return tr`<section class="card found"><div><h2>What the app got from one Revolut statement</h2><p class="small soft">All of this comes from the imported file. Try the buttons and open any payment.</p></div>
+    <ul>${box(all, tr`payments imported and sorted`)}${box(new Set(bills.map((b) => b.merchant)).size, tr`monthly bills recognised`)}${box(odd.length, tr`unusual payments to check`)}${f && !f.late ? box(esc(shortDate(f.date)), tr`next payday expected`) : ''}</ul></section>`;
+}
+const demoMore = () => tr`<h1>More</h1><section class="card"><h2>In your own account</h2><p class="soft">Import your own statement, share the account with your family, ask the AI and download or delete everything at any time.</p><a class="btn" href="#signup">Create free account</a></section>
+  <section class="card"><h2>Language</h2>${langMenu()}</section>`;
+
 /* ---------- landing ---------- */
 const HASH = { '#login': 'login', '#signup': 'signup', '#home': null };
 /** Logged out, the address of the app is the home page; the forms have addresses of their own. */
@@ -876,7 +1004,7 @@ function renderLanding() {
       <p class="error" role="alert"></p><button class="btn" type="submit">${up ? tr`Create account` : tr`Log in`}</button>
       ${up ? tr`<p class="small soft">Keep your password safe. There is no email reset yet.</p><p class="small soft">You start with Free. Plus is optional.</p>` : ''}</form></section>
     <p>${up ? tr`Already have an account? <a href="#login">Log in</a>` : tr`New here? <a href="#signup">Create account</a>`}</p>
-    <p class="small"><a href="#home">What my$$$ does</a> · <a href="/privacy.html">Privacy</a></p></main>`;
+    <p class="small"><a href="#home">What my$$$ does</a> · <a href="/privacy.html${LANG === 'en' ? '' : `#${LANG}`}">Privacy</a></p></main>`;
   onSubmit($('form', app), async (f) => {
     on.account = null;
     await api('POST', S.auth, f);
@@ -889,7 +1017,7 @@ function renderLanding() {
 /* ---------- events ---------- */
 app.addEventListener('click', (e) => {
   const b = e.target.closest('button');
-  if (b?.dataset.lang) { if (b.dataset.lang !== LANG) setLang(b.dataset.lang); return; }
+  if (b?.dataset.lang) { if (b.dataset.lang !== LANG) setLang(b.dataset.lang); else b.closest('details').open = false; return; }
   if (!b || !S.data) return;
   const d = b.dataset;
   if ('add' in d) txSheet(null, S.tab === 'activity' && S.filter && catOf(S.filter) ? { kind: catOf(S.filter).kind, category_id: S.filter } : {});
@@ -897,10 +1025,14 @@ app.addEventListener('click', (e) => {
   else if ('find' in d) attempt(openFind);
   else if (d.month) attempt(() => setMonth(shift(S.month, +d.month)));
   else if (d.goto) attempt(() => setMonth(d.goto));
-  else if (d.cur) { S.cur = d.cur; render(); }
+  else if (d.cur) { S.cur = d.cur; S.repcat = null; render(); }
+  else if (d.span) { S.span = +d.span; render(); $(`[data-span="${d.span}"]`).focus({ preventScroll: true }); }
+  else if (d.repcat) { S.repcat = d.repcat === 'all' ? null : d.repcat; render(); $('#bymonth').scrollIntoView({ block: 'nearest' }); }
+  else if (d.shop) { const r = theReport(), s = r.shops[+d.shop]; Object.assign(S, { tab: 'activity', filter: null, find: { text: s.name, kind: 'expense', from: `${r.months[0].month}-01`, to: today(), show: FOUND } }); render(); scrollTo(0, 0); }
+  else if ('repcsv' in d) saveCsv('mysss-report', [[tr`Month`, tr`Income`, tr`Spent`, tr`Put aside`, tr`Left over`, tr`Currency`], ...theReport().months.map((m) => [m.month, ...[m.income, m.expense, m.saving, m.kept - m.saving].map((n) => (n / 100).toFixed(2)), S.cur])]);
   else if (d.filter) { S.filter = d.filter; S.find = null; S.tab = 'activity'; render(); scrollTo(0, 0); }
   else if ('clear' in d) { S.filter = null; render(); }
-  else if (d.tx) { const t = (S.find ? S.all : S.tx).find((x) => x.id === d.tx); (t.own ? ownSheet : txSheet)(t); }
+  else if (d.tx) { const t = (S.find || S.tab === 'reports' ? S.all : S.tx).find((x) => x.id === d.tx); (t.own ? ownSheet : txSheet)(t); }
   else if (d.chatadd) {
     const [i, k] = d.chatadd.split('.').map(Number), a = S.chat[i].add[k];
     b.disabled = true;
@@ -918,6 +1050,8 @@ app.addEventListener('click', (e) => {
   else if ('afford' in d) affordSheet();
   else if ('ideas' in d) attempt(openIdeas);
   else if (d.dropidea) { b.disabled = true; attempt(async () => { try { await api('DELETE', 'ideas', { id: d.dropidea }); } finally { await openIdeas(); } }); }
+  else if (d.bill) billSheet(d.bill === 'new' ? null : S.check.upcoming[+d.bill]);
+  else if (d.billback) { b.disabled = true; attempt(async () => { try { await api('DELETE', 'bills', { merchant: S.check.hiddenBills[+d.billback].merchant }); } finally { await refresh(); } }); }
   else if (d.odd) attempt(() => oddSheet(d.odd));
   else if (d.fine) {
     b.disabled = true;
@@ -956,6 +1090,7 @@ app.addEventListener('click', (e) => {
   });
 });
 const wire = {
+  reports: wireReports,
   activity() { if (S.find) wireFind(); },
   ideas() { if ($('#idea')) onSubmit($('#idea'), async (f) => { await api('POST', 'ideas', { title: f.title, detail: f.detail }); await openIdeas(); toast(tr`Thank you! Your idea was sent.`); }); },
   chat: wireChat,
@@ -991,16 +1126,18 @@ document.documentElement.lang = LANG;
 // Only strictly necessary storage is used, so this informs and does not ask for consent.
 if (!localStorage.getItem('notice')) {
   const box = $('#notice');
-  box.innerHTML = tr`<div><p class="small"><b>🍪 Cookies.</b> This app uses one necessary cookie, <b>session</b>: it keeps you logged in, lasts up to 180 days and is set only by this app. Your browser also remembers your language. No tracking, no ads. <a href="/privacy.html${LANG === 'ru' ? '#cookies-ru' : '#cookies'}">Details</a></p><button class="btn quiet">Got it</button></div>`;
+  box.innerHTML = tr`<div><p class="small"><b>🍪 Cookies.</b> This app uses one necessary cookie, <b>session</b>: it keeps you logged in, lasts up to 180 days and is set only by this app. Your browser also remembers your language. No tracking, no ads. <a href="/privacy.html${LANG === 'en' ? '#cookies' : `#cookies-${LANG}`}">Details</a></p><button class="btn quiet">Got it</button></div>`;
   box.hidden = false;
   $('button', box).onclick = () => { localStorage.setItem('notice', '1'); box.remove(); };
 }
 localStorage.removeItem('known'); // set by earlier versions
 S.auth = HASH[location.hash] ?? null;
 addEventListener('hashchange', () => {
+  // A fresh start is the simplest way in and out of the demo without mixing it with a real login.
+  if (on.demo || location.hash === '#demo') { location.reload(); return; }
   if (S.data || !(location.hash in HASH) && location.hash) return;
   S.auth = HASH[location.hash] ?? null; renderLanding(); scrollTo(0, 0);
 });
-refresh().then(() => { if (new URLSearchParams(location.search).has('paid')) { history.replaceState(null, '', '/'); toast(S.data.user.paid ? tr`Thank you! Plus is on.` : tr`Thank you! Plus switches on in a minute or so.`); if (!S.data.user.paid) setTimeout(() => attempt(refresh), 20000); }
+(location.hash === '#demo' ? startDemo() : refresh()).then(() => { if (new URLSearchParams(location.search).has('paid')) { history.replaceState(null, '', '/'); toast(S.data.user.paid ? tr`Thank you! Plus is on.` : tr`Thank you! Plus switches on in a minute or so.`); if (!S.data.user.paid) setTimeout(() => attempt(refresh), 20000); }
   if (location.hash === '#add') { history.replaceState(null, '', '/'); txSheet(null); } })
   .catch((e) => { if (e.status !== 401) app.innerHTML = tr`<p class="loading">${esc(T(e.message))}<br><button class="link">Try again</button></p>`, $('button', app).onclick = () => location.reload(); });

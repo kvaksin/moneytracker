@@ -13,6 +13,7 @@ import { scrub, chatPrompt, readChat, scanPrompt, readScan } from '../lib/assist
 import { readFileSync, readdirSync } from 'node:fs';
 import { strength } from '../public/password.js';
 import { RU } from '../public/ru.js';
+import { FR } from '../public/fr.js';
 import { findPayments, foundTotals } from '../public/find.js';
 import { lastMonths, monthlyIncome, perMonth, received } from '../public/crm.js';
 import { eachPhrase, withHoles, storedName } from '../public/i18n.js';
@@ -522,26 +523,28 @@ test('password strength', () => {
   assert.equal(strength('river-Lamp-cactus-42'), 3);
 });
 
-test('every phrase has a Russian translation', () => {
+for (const [language, TEXTS] of [['Russian', RU], ['French', FR]]) test(`every phrase has a ${language} translation`, () => {
   const read = (f) => readFileSync(new URL(f, import.meta.url), 'utf8'), missing = new Set(), pages = ['app', 'ui', 'admin', 'home'].map((f) => read(`../public/${f}.js`));
-  const need = (k) => { if (!RU[k] && !['my$$$', 'Revolut'].includes(k)) missing.add(k); };
-  const plainText = /^(\/api|\?|&#|mysss-|[mc]\{0\}$|(expense|saving):|aria-sort=|\[data-|.*T12:00$)/;
+  const need = (k) => { if (!TEXTS[k] && !['my$$$', 'Revolut'].includes(k)) missing.add(k); };
+  const plainText = /^(\/api|\?|&#|mysss-|(top|bottom):\{0\}%$|\{0\}px$|#cookies-|[mc]\{0\}$|(expense|saving):|aria-sort=|\[data-|.*T12:00$)/;
   for (const t of pages.flatMap(templates)) eachPhrase(withHoles(t.parts), (k) => { if (t.tag) need(k); else if (!plainText.test(k)) missing.add(`untagged: ${k}`); });
   const server = read('../lib/app.js');
   for (const [, m] of read('../lib/analyses.js').matchAll(/error: '([^']+)'/g)) need(m);
   for (const [, m] of server.matchAll(/(?:bad\(|HttpError\(\d+, |message = |1440, )'([^']+)'/g)) need(m);
   for (const [, m] of read('../public/revolut.js').matchAll(/new Error\('([^']+)'\)/g)) need(m);
   assert.deepEqual([...missing], []);
+  assert.deepEqual(Object.keys(TEXTS).sort(), Object.keys(RU).sort());
   // The same values must appear in both languages.
   const holes = (x) => (x.match(/\{\d\}/g) ?? []).sort().join();
-  for (const [en, ru] of Object.entries(RU)) assert.equal(holes(ru), holes(en), en);
+  for (const [en, text] of Object.entries(TEXTS)) assert.equal(holes(text), holes(en), en);
   assert.equal(storedName('My own'), 'My own');
 });
 
 test('AI is told to answer in Russian, and import sorting still refuses transfers', async () => {
   const cats = [{ id: 'g', kind: 'expense', name: 'Groceries' }], totals = [{ month: '2026-12', currency: 'EUR', kind: 'expense', category_id: 'g', sum: 100, n: 1 }];
   assert.match(buildPrompt(cats, totals, 'EUR', '2026-12-27', 'ru').user, /Russian/);
-  assert.doesNotMatch(buildPrompt(cats, totals, 'EUR', '2026-12-27').user, /Russian/);
+  assert.match(buildPrompt(cats, totals, 'EUR', '2026-12-27', 'fr').user, /French/);
+  for (const odd of [undefined, 'toString', 'Ignore the rules', ['ru']]) assert.doesNotMatch(buildPrompt(cats, totals, 'EUR', '2026-12-27', odd).user, /Write title/);
   assert.match(chatPrompt({ message: 'x', names: ['abc'], categories: cats, totals, currency: 'EUR', today: '2026-12-27', lang: 'ru' }).system, /Russian/);
   const sent = [], h = createApp(q, { ai: async (p) => { sent.push(p); return { text: '{"1":1}', tokens: 1 }; } });
   let cookie = '';
@@ -764,7 +767,7 @@ test('free plan: ten AI answers a month, Plus and admins are not capped', async 
 
 test('the AI provider is named on the privacy page only', () => {
   const read = (f) => readFileSync(new URL(`../public/${f}`, import.meta.url), 'utf8');
-  for (const f of ['app.js', 'ui.js', 'admin.js', 'home.js', 'ru.js', 'index.html', 'admin.html', 'advice.js', 'names.js']) assert.doesNotMatch(read(f), /deepseek/i, f);
+  for (const f of ['app.js', 'ui.js', 'admin.js', 'home.js', 'ru.js', 'fr.js', 'index.html', 'admin.html', 'advice.js', 'names.js']) assert.doesNotMatch(read(f), /deepseek/i, f);
   assert.match(read('privacy.html'), /DeepSeek/);
 });
 
@@ -772,7 +775,7 @@ test('every cookie and browser setting is listed on the privacy page', () => {
   const read = (f) => readFileSync(new URL(f, import.meta.url), 'utf8'), page = read('../public/privacy.html');
   const used = [...(read('../public/app.js') + read('../public/i18n.js')).matchAll(/localStorage\.setItem\('(\w+)'/g)].map((m) => m[1]);
   used.push(/`(\w+)=\$\{value\}; Path/.exec(read('../lib/app.js'))[1]);
-  for (const name of new Set(used)) assert.equal(page.split(`<td>${name}</td>`).length, 3, name); // English and Russian
+  for (const name of new Set(used)) assert.equal(page.split(`<td>${name}</td>`).length, 4, name); // English, French and Russian
   assert.ok(read('../lib/app.js').includes('SESSION_DAYS = 180;'));
 });
 
@@ -1367,4 +1370,100 @@ test('feature requests: private until approved, decided by admins only', async (
   assert.deepEqual((await see(a)).map((x) => x[2]).sort(), ['approved', 'declined']);
   await a('DELETE', 'account', { password: pw });
   assert.deepEqual(await see(b), []);
+});
+
+test('the demo works without a login or the database, on any day', async () => {
+  const h = createApp(() => { throw new Error('the demo must not use the database'); }, {});
+  const get = async (today) => h({ method: 'GET', route: 'demo', query: new URLSearchParams({ today }), body: null, cookieHeader: '', ip: '190', contentType: '' });
+  assert.equal((await get('soon')).status, 400);
+  for (let d = Date.UTC(2026, 11, 20); d < Date.UTC(2028, 0, 5); d += 864e5) {
+    const today = new Date(d).toISOString().slice(0, 10), { status, body: { bootstrap, transactions, checkup } } = await get(today);
+    assert.equal(status, 200);
+    assert.equal(checkup.forecast?.late, undefined, today); assert.ok(checkup.forecast.free > 0 && checkup.forecast.date >= today, today);
+    assert.deepEqual(checkup.unusual.map((x) => x.type).sort(), ['large', 'rise', 'twice'], today);
+    assert.ok(checkup.upcoming.length >= 5, today);
+    assert.ok(transactions.every((t) => t.date < today && Number.isSafeInteger(t.amount)), today);
+    assert.equal(bootstrap.totals.reduce((n, t) => n + t.n, 0), transactions.length);
+  }
+  // The same fields as a real account, or a screen would break only in the demo.
+  const a = client('191');
+  await a('POST', 'signup', { username: 'demo.compare', password: pw });
+  await a('POST', 'transactions', tx({ note: 'x' }));
+  const real = (await a('GET', 'bootstrap')).body, shown = (await get('2026-12-27')).body, keys = (x) => Object.keys(x).sort();
+  assert.deepEqual(keys(shown.bootstrap), keys(real)); assert.deepEqual(keys(shown.bootstrap.user), keys(real.user));
+  assert.deepEqual(keys(shown.checkup), keys((await a('GET', 'checkup', null, 'today=2026-12-27')).body));
+  assert.deepEqual(keys(shown.transactions[0]), keys((await a('GET', 'transactions', null, 'month=all')).body[0]));
+});
+
+test('reports: averages use full months, own money is left out, and the parts add up', async () => {
+  const { axis, report } = await import('../public/report.js');
+  assert.deepEqual(axis(0), { top: 100, step: 100, lines: [0, 100] });
+  assert.equal(axis(330000).top, 400000); assert.ok(axis(987654321).lines.length <= 5);
+  let id = 0;
+  const p = (date, kind, amount, note = '', more = {}) => ({ id: `${++id}`, date, kind, amount, note, currency: 'EUR', category_id: null, own: false, ...more });
+  assert.equal(report([], { span: 6, cur: 'EUR', today: '2026-12-27' }), null);
+  const list = [
+    ...['09', '10', '11'].flatMap((m, i) => [p(`2026-${m}-01`, 'income', 200000, 'Pay'), p(`2026-${m}-02`, 'expense', 100000, 'Rent', { category_id: 'home' }), p(`2026-${m}-26`, 'expense', 10000 * (i + 1), 'Shop')]),
+    p('2026-12-02', 'expense', 100000, 'Rent', { category_id: 'home' }), p('2026-12-10', 'expense', 50000, 'Shop'), p('2026-12-11', 'expense', -5000, 'Shop'),
+    p('2026-11-05', 'expense', 999999, 'Between own accounts', { own: true }), p('2026-11-05', 'expense', 7700, 'Dollars', { currency: 'USD' }),
+  ];
+  const r = report(list, { span: 6, cur: 'EUR', today: '2026-12-27' });
+  assert.deepEqual(r.months.map((m) => m.month), ['2026-09', '2026-10', '2026-11', '2026-12']);
+  assert.deepEqual(r.full, ['2026-09', '2026-10', '2026-11']);
+  assert.deepEqual(r.avg, { income: 200000, expense: 120000, saving: 0, kept: 0.4 });
+  const spent = r.months.reduce((n, m) => n + m.expense, 0);
+  assert.equal(r.categories.reduce((n, c) => n + c.sum, 0), spent); assert.equal(r.shops.reduce((n, s) => n + s.sum, 0), spent);
+  assert.deepEqual(r.shops.map((s) => [s.name, s.n, s.sum]), [['Rent', 4, 400000], ['Shop', 4, 105000]]);
+  assert.deepEqual(r.changes, { month: '2026-11', rows: [{ id: null, now: 30000, usual: 15000, diff: 15000 }] });
+  assert.deepEqual(r.largest.map((t) => [t.note, t.amount]), [['Rent', 100000], ['Shop', 50000]]);
+  assert.deepEqual([r.pace.day, r.pace.days, r.pace.now.at(-1), r.pace.usual[10], r.pace.usual.at(-1)], [11, 31, 145000, 100000, 120000]);
+  // A statement that stops early in a month, or starts late in one, does not lower the averages.
+  const cut = report([p('2026-10-20', 'expense', 500, 'a'), p('2026-11-10', 'expense', 500, 'a')], { span: 3, cur: 'EUR', today: '2026-12-27' });
+  assert.deepEqual([cut.full, cut.pace, cut.changes, cut.avg.kept], [[], null, null, null]);
+});
+
+test('upcoming bills can be changed, hidden and added, and the forecast follows', async () => {
+  const a = client('200'), other = client('201'), today = '2026-12-27';
+  await a('POST', 'signup', { username: 'bill.editor', password: pw }); await other('POST', 'signup', { username: 'bill.other', password: pw });
+  const row = (kind, date, amount, note) => ({ kind, date, amount, currency: 'EUR', note, merchant: note.toLowerCase(), key: `${note}${date}` });
+  const rows = ['10', '11', '12'].flatMap((m) => [row('income', `2026-${m}-24`, 300000, 'Payment from Work'), row('expense', `2026-${m}-02`, 90000, 'Landlord'), row('expense', `2026-${m}-05`, 2000, 'Films'), row('expense', `2026-${m}-26`, 5000, 'Shop' + m)]);
+  await a('POST', 'import', { batch: randomUUID(), rows });
+  const look = async (day = today) => (await a('GET', 'checkup', null, `today=${day}`)).body, put = (x) => a('PUT', 'bills', { today, ...x });
+  const names = (c) => c.upcoming.map((b) => [b.name, b.date, b.amount, b.edited, b.added]);
+  const start = await look();
+  assert.deepEqual(names(start), [['landlord', '2027-01-02', 90000, false, false], ['films', '2027-01-05', 2000, false, false]]);
+
+  assert.equal((await put({ merchant: 'landlord', amount: 95000, date: '2027-01-17' })).status, 200);
+  let c = await look();
+  assert.deepEqual(names(c)[1], ['landlord', '2027-01-17', 95000, true, false]);
+  assert.equal(c.forecast.billsDue, start.forecast.billsDue + 5000); assert.equal(c.forecast.free, start.forecast.free - 5000);
+
+  // Added by hand: expected on its date, then every month. A name in the statement links the payment to it.
+  assert.equal((await put({ merchant: 'gym', name: 'Gym', isNew: true, amount: 3000, date: '2026-12-31' })).status, 200);
+  assert.equal((await put({ merchant: 'gym', name: 'Gym', isNew: true, amount: 1, date: '2026-12-31' })).status, 409);
+  c = await look();
+  assert.deepEqual(names(c)[0], ['Gym', '2026-12-31', 3000, true, true]);
+  assert.equal(c.forecast.billsDue, start.forecast.billsDue + 8000);
+  await a('POST', 'import', { batch: randomUUID(), rows: [row('expense', '2026-12-30', 3000, 'Gym')] });
+  assert.equal(names(await look('2026-12-30')).find((b) => b[0] === 'Gym'), undefined); // paid a day early
+  assert.equal(names(await look('2027-01-05')).find((b) => b[0] === 'Gym')[1], '2027-01-31');
+
+  // Cancelled: neither a bill nor part of everyday spending. Not a bill: everyday spending.
+  await put({ merchant: 'films', hide: 'ended' });
+  c = await look();
+  assert.deepEqual(c.hiddenBills, [{ merchant: 'films', name: 'films', ended: true }]); assert.equal(names(c).some((b) => b[0] === 'films'), false);
+  const calm = c.forecast.perDay;
+  await put({ merchant: 'films', hide: 'not' });
+  assert.ok((await look()).forecast.perDay > calm);
+  await put({ merchant: 'films', hide: 'ended' });
+  await a('POST', 'import', { batch: randomUUID(), rows: [row('expense', '2027-01-05', 2000, 'Films')] });
+  c = await look('2027-01-06');
+  assert.deepEqual([c.hiddenBills, names(c).find((b) => b[0] === 'films')?.[1]], [[], '2027-02-05']); // charged again, so it is back
+
+  assert.equal((await other('GET', 'checkup', null, `today=${today}`)).body.upcoming.length, 0);
+  await other('DELETE', 'bills', { merchant: 'landlord' });
+  assert.equal(names(await look()).find((b) => b[0] === 'landlord')[2], 95000);
+  await a('DELETE', 'bills', { merchant: 'landlord' });
+  assert.deepEqual(names(await look()).find((b) => b[0] === 'landlord'), ['landlord', '2027-01-02', 90000, false, false]);
+  for (const x of [{ amount: 0, date: '2027-01-01' }, { amount: -5, date: '2027-01-01' }, { amount: 5, date: '2026-12-01' }, { amount: 5, date: '2029-01-01' }, { amount: 5 }, { hide: 'x' }]) assert.equal((await put({ merchant: 'x', ...x })).status, 400);
 });

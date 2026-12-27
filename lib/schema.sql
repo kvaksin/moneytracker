@@ -237,3 +237,18 @@ create table if not exists ideas (
   decided_at timestamptz
 );
 create index if not exists ideas_user on ideas (user_id);
+
+-- What people changed about upcoming bills: set (their own amount and date), not (ordinary spending) or ended (cancelled).
+create table if not exists bills (
+  account_id uuid not null references accounts(id) on delete cascade,
+  merchant text not null,
+  currency text not null,
+  status text not null check (status in ('set', 'not', 'ended')),
+  name text not null default '',
+  amount_cents bigint check (amount_cents > 0),
+  next_on date,
+  added boolean not null default false,
+  since date not null default current_date,
+  primary key (account_id, merchant, currency),
+  check (status <> 'set' or (amount_cents is not null and next_on is not null))
+);

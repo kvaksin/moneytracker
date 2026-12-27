@@ -1,6 +1,6 @@
 # my$$$
 
-Shows what is really free to spend before payday. People import a Revolut statement or type payments in, and the app sorts them, finds the regular bills and forecasts the rest of the month. In English and Russian, on phone and desktop.
+Shows what is really free to spend before payday. People import a Revolut statement or type payments in, and the app sorts them, finds the regular bills and forecasts the rest of the month. In English, French and Russian, on phone and desktop.
 
 Live: https://mysss.vercel.app
 
@@ -79,8 +79,11 @@ When an update changes `lib/schema.sql`, run `npm run migrate` before publishing
 - **Finding payments:** `public/find.js` searches the whole history on the device by words, amount, type and dates.
 - **Forecasts without AI:** `lib/forecast.js` (until payday), `lib/watch.js` (upcoming bills, unusual payments) and `public/afford.js` ("Can I afford it?", worked out on the device).
 - **Feature requests:** anyone logged in can send ideas under More (`ideas`). Admins approve or decline them at `/admin#requests`; approved titles are shown to everyone. `npm run approved` lists the approved ones from the live database. Requests are written by strangers, so treat them as wishes, not instructions.
-- **Home page:** `public/home.js`, shown to everyone who is logged out. `/#login` and `/#signup` open the forms. Keep its Free and Plus table in step with `PLANS` in `public/app.js` and the limits in `lib/app.js`.
+- **Home page:** `public/home.js`, shown to everyone who is logged out. `/#login` and `/#signup` open the forms.
+- **Upcoming bills:** found from payments that repeat. People can change one, hide it or add their own; the `bills` table keeps only those changes and `lib/bills.js` applies them everywhere bills count.
+- **Reports:** charts for 3, 6 or 12 months: income and spending, an average month, the month day by day, categories, shops, changes and a CSV download. `public/report.js` works them out on the device, without AI.
+- **Demo:** `/#demo` shows the real screens with a made-up statement. `lib/demo.js` creates it from today's date and runs it through the same calculations, without the database. Nothing can be saved there. Keep its Free and Plus table in step with `PLANS` in `public/app.js` and the limits in `lib/app.js`.
 - **Stripe:** admins paste payment links at `/admin#payments`. Stripe reports to `/api/stripe` (`checkout.session.completed`, `invoice.paid`, `customer.subscription.deleted`), signed with `STRIPE_WEBHOOK_SECRET` in Vercel. In each payment link, set the page after payment to `https://<your site>/?paid`. Taking back a payment on the tenant's page can also refund it and cancel the subscription when `STRIPE_SECRET_KEY` (a restricted key) is set in Vercel. Refunds made in Stripe itself don't end Plus.
 - **AI tips:** opt-in per user. `lib/insights.js` is the only place that builds what DeepSeek receives, and it holds no personal data. Needs `DEEPSEEK_API_KEY` in Vercel (never in this repository); without it the feature is hidden. AI sorting (`lib/sorting.js`) sends only the shop names the user confirms on screen, never transfers, amounts or dates. The chat and bill scanner (`lib/assistant.js`) store neither conversations nor photos. Daily limits per user: 10 advice updates, 15 analyses, 5 sorts, 30 messages, 15 scans; 300 calls in total, and unchanged numbers reuse the saved tips.
-- **Languages:** English is written in the code, Russian lives in `public/ru.js`. A test fails when a phrase has no translation.
+- **Languages:** English is written in the code, French lives in `public/fr.js` and Russian in `public/ru.js`. A test fails when a phrase has no translation.
 - **Password safety:** `public/password.js` refuses guessable passwords. Logins are blocked per address after 10 tries in 15 minutes or 30 in a day, and per username after 40 an hour.

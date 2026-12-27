@@ -2,7 +2,7 @@
 // It only ever receives account data and counts, never anyone's payments or categories.
 import { LANG, LOCALE, setLang, tr, T } from './i18n.js';
 import { lastMonths, monthlyIncome, received } from './crm.js';
-import { $, CURRENCIES, addPersonSheet, api, attempt, esc, head, iso, langButtons, monthName, nameField, on, onSubmit, openSheet, ownPassword, passwordField, personSheet, saveCsv, sheet, shortDate, sum, toast, today } from './ui.js';
+import { $, CURRENCIES, addPersonSheet, api, attempt, esc, head, iso, langMenu, monthName, nameField, on, onSubmit, openSheet, ownPassword, passwordField, personSheet, saveCsv, sheet, shortDate, sum, toast, today } from './ui.js';
 
 const app = $('#app');
 const S = { accounts: null, usage: [], ai: null, stripe: null, crm: null, requests: [], stage: 'all', find: '', show: 'all', sort: 'name', down: false };
@@ -23,7 +23,7 @@ function render() {
   const now = view(), link = (id, label) => `<a href="#${id}" ${now === id ? 'aria-current="page"' : ''}>${label}</a>`;
   app.innerHTML = tr`<main class="admin">${brand(tr`<nav class="admin-nav" aria-label="Admin">${link('tenants', tr`Tenants`)}${link('crm', tr`CRM`)}${link('ai', tr`AI`)}${link('payments', tr`Payments`)}${link('requests', S.requests.some((x) => x.status === 'new') ? tr`Requests (${S.requests.filter((x) => x.status === 'new').length})` : tr`Requests`)}</nav><a class="link small" href="/">Back to the app</a>`)}
     ${VIEWS[now]()}
-    <footer class="row small soft"><div class="seg langs" role="group" aria-label="Language">${langButtons()}</div><span class="grow"></span><button class="link" id="logout">Log out</button></footer></main>`;
+    <footer class="row small soft">${langMenu('up')}<span class="grow"></span><button class="link" id="logout">Log out</button></footer></main>`;
   wire[now]?.();
   $('#logout').onclick = logOut;
 }
@@ -396,7 +396,7 @@ const wire = {
 app.addEventListener('click', (e) => {
   const row = e.target.closest('.tenant-list tbody tr'), b = e.target.closest('button') ?? (row && $('[data-tenant], [data-customer]', row)), d = b?.dataset;
   if (!d) return;
-  if (d.lang) { if (d.lang !== LANG) setLang(d.lang); }
+  if (d.lang) { if (d.lang !== LANG) setLang(d.lang); else b.closest('details').open = false; }
   else if (d.tenant) tenantSheet(S.accounts.find((a) => a.id === d.tenant));
   else if (d.customer) customerSheet(S.accounts.find((a) => a.id === d.customer));
   else if (d.stage) { S.stage = d.stage; render(); $(`[data-stage="${d.stage}"]`).focus(); }

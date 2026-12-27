@@ -1,5 +1,5 @@
 // Pieces shared by the app (app.js) and the admin page (admin.js).
-import { LANG, LOCALE, tr, T } from './i18n.js';
+import { LANG, LANGUAGES, LOCALE, tr, T } from './i18n.js';
 import { strength } from './password.js';
 
 export const $ = (s, el = document) => el.querySelector(s);
@@ -18,8 +18,9 @@ export function sum(cents, cur) {
 }
 
 /** What a page does when the login has ended or the free AI requests are used up. */
-export const on = { loggedOut() {}, limit() {}, account: null };
+export const on = { loggedOut() {}, limit() {}, account: null, demo: null };
 export async function api(method, route, body, query = '') {
+  if (on.demo) return on.demo(method, route, body, query); // the demo answers from its own data and never saves
   let res;
   try {
     res = await fetch(`/api/${route}${query}`, { method, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(on.account ? { 'X-Account': on.account } : {}) }, body: body && JSON.stringify(body) });
@@ -72,8 +73,19 @@ export function openSheet(html, wide = false) {
 sheet.addEventListener('click', (e) => { if (e.target === sheet) sheet.close(); });
 export const head = (t) => tr`<div class="head"><h2>${esc(t)}</h2><button type="button" class="close" aria-label="Close">×</button></div>`;
 
-export const langButtons = () => [['en', 'English'], ['ru', 'Русский']].map(([id, label]) =>
-  `<button data-lang="${id}" lang="${id}" aria-pressed="${id === LANG}">${label}</button>`).join('');
+// Drawn, because Windows shows flag emoji as plain letters.
+const stripes = (list, down) => list.map((color, i) => `<rect x="${down ? 0 : i * 6}" y="${down ? i * 4 : 0}" width="${down ? 18 : 6}" height="${down ? 4 : 12}" fill="${color}"/>`).join('');
+const FLAGS = {
+  en: '<rect width="18" height="12" fill="#012169"/><path d="M0 0l18 12M18 0L0 12" stroke="#fff" stroke-width="2.6"/><path d="M0 0l18 12M18 0L0 12" stroke="#c8102e" stroke-width="1"/><path d="M9 0v12M0 6h18" stroke="#fff" stroke-width="4"/><path d="M9 0v12M0 6h18" stroke="#c8102e" stroke-width="2.4"/>',
+  fr: stripes(['#0055a4', '#fff', '#ef4135']), ru: stripes(['#fff', '#0039a6', '#d52b1e'], true),
+};
+const flag = (id) => `<svg class="flag" viewBox="0 0 18 12" aria-hidden="true">${FLAGS[id]}</svg>`;
+/** Language choice: a menu that shows the flag and name in use. Give `up` where there is no room below it. */
+export const langMenu = (place = '') => `<details class="langs ${place}"><summary>${tr`<span class="hide">Language</span>`}${flag(LANG)}<span>${LANGUAGES[LANG]}</span><span aria-hidden="true">▾</span></summary>
+  <div>${Object.entries(LANGUAGES).map(([id, name]) => `<button type="button" data-lang="${id}" lang="${id}" ${id === LANG ? 'aria-current="true"' : ''}>${flag(id)}<span>${name}</span></button>`).join('')}</div></details>`;
+const closeMenus = (keep) => document.querySelectorAll('.langs[open]').forEach((m) => { if (!keep || !m.contains(keep)) m.open = false; });
+document.addEventListener('pointerdown', (e) => closeMenus(e.target));
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { const m = document.querySelector('.langs[open]'); if (m) { closeMenus(); m.querySelector('summary').focus(); } } });
 
 export const passwordField = (label, user = '') => `<label class="field">${label}<input name="password" required minlength="8" maxlength="200" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" data-strength="${esc(user)}"><span class="strength" aria-live="polite"></span></label>`;
 export const nameField = tr`<label class="field">Username<input name="username" required autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"></label>`;
