@@ -196,9 +196,9 @@ test('AI tips: opt-in, cached, limited', async () => {
   assert.equal((await u('GET', 'bootstrap')).body.ai.tips[0].save, 5);
   reply = '   ';
   const codes = [];
-  for (let i = 0; i < 10; i++) { await u('POST', 'transactions', tx({ amount: 100000 })); codes.push((await get()).status); }
-  assert.deepEqual(codes, [...Array(9).fill(502), 429]);
-  assert.equal(sent.length, 10);
+  for (let i = 0; i < 30; i++) { await u('POST', 'transactions', tx({ amount: 100000 })); codes.push((await get()).status); }
+  assert.deepEqual(codes, [...Array(29).fill(502), 429]);
+  assert.equal(sent.length, 30);
   await u('PUT', 'ai', { on: false });
   assert.equal((await u('GET', 'bootstrap')).body.ai.tips, undefined);
 });
@@ -514,7 +514,7 @@ test('chat needs opt-in, proposes without saving; scanner validates; cash fixes 
   reply = '{"reply":"ok"}';
   let last;
   for (let i = 0; i < 30; i++) last = await say('hi');
-  assert.equal(last.status, 429);
+  assert.equal(last.status, 402); // Free: the monthly allowance is used up first
 });
 
 test('password strength', () => {
@@ -731,9 +731,9 @@ test('AI analyses need opt-in and are limited', async () => {
   assert.equal(calls, 0);
   await u('POST', 'import', { batch: randomUUID(), rows: [1, 2, 3, 4, 5, 6].map((d) => ({ kind: 'expense', amount: 300, currency: 'EUR', date: `2026-12-1${d}`, note: 'Kiosk', merchant: 'kiosk', key: `s${d}` })) });
   assert.equal((await run('small')).body.items[0].category_id, 'none');
-  for (let i = 0; i < 14; i++) await run('small');
+  for (let i = 0; i < 29; i++) await run('small');
   assert.equal((await run('small')).status, 429);
-  assert.equal(calls, 15);
+  assert.equal(calls, 30);
 });
 
 test('free plan: ten AI answers a month, Plus and admins are not capped', async () => {
@@ -1588,4 +1588,29 @@ test('AI symbols: only confirmed names are sent, only emoji come back, nothing c
   assert.equal((await a('PUT', 'symbols', { rows: [{ id: three[0], emoji: 'x'.repeat(17) }] })).status, 400);
   answer = '{"1":"no"}';
   assert.equal((await a('POST', 'symbols', { ids: three })).status, 502);
+});
+
+test('Plus: 30 AI requests a day of any kind, shared by all features', async () => {
+  let up = true, calls = 0;
+  const h = createApp(q, { ai: async (p) => { calls++; if (!up) throw new Error('down'); return { text: p.system.includes('one emoji') ? '{"1":"🥑"}' : '{"reply":"ok"}', tokens: 1 }; } });
+  const person = (ip) => { let cookie = ''; return async (method, route, body) => { const r = await h({ method, route, body, query: new URLSearchParams(), cookieHeader: cookie, ip, contentType: 'application/json' }); if (r.setCookie) cookie = r.setCookie.split(';')[0]; return r; }; };
+  const u = person('230'), other = person('231'), boss = person('232'), today = '2026-12-27';
+  for (const [p, username] of [[u, 'daily.one'], [other, 'daily.two'], [boss, 'daily.boss']]) { await p('POST', 'signup', { username, password: pw }); await p('PUT', 'ai', { on: true }); }
+  await q(`update accounts set plan='plus' where name in ('daily.one','daily.two')`); await q(`update users set is_admin=true where username='daily.boss'`);
+  const { categories } = (await u('GET', 'bootstrap')).body, day = async () => (await u('GET', 'bootstrap')).body.ai.day;
+  const chat = async (p = u) => (await p('POST', 'chat', { message: 'hi', today })).status, symbols = async () => (await u('POST', 'symbols', { ids: [categories[0].id] })).status;
+  up = false;
+  assert.notEqual(await chat(), 200); assert.deepEqual(await day(), { left: 30, of: 30 }); // no reply, nothing used
+  up = true; calls = 0;
+  for (let i = 0; i < 12; i++) assert.equal(await symbols(), 200); // more than the old limit for one feature
+  assert.deepEqual(await day(), { left: 18, of: 30 });
+  const codes = await Promise.all(Array.from({ length: 25 }, () => chat()));
+  assert.ok(codes.filter((c) => c === 200).length <= 18); assert.ok(codes.includes(429));
+  while ((await day()).left) assert.equal(await chat(), 200);
+  assert.deepEqual([await chat(), await symbols(), calls, await chat(other)], [429, 429, 30, 200]);
+  const { id } = (await boss('GET', 'accounts')).body.find((x) => x.name === 'daily.one');
+  await q(`update attempts set at = at - interval '25 hours' where key=$1 and ctid in (select ctid from attempts where key=$1 limit 4)`, [`ai-day:${id}`]);
+  assert.equal((await day()).left, 4); // refused tries did not use anything up
+  await boss('PUT', 'ai-limits', { id, restart: true });
+  assert.equal((await day()).left, 30);
 });

@@ -362,9 +362,11 @@ async function setLimit(h) {
   const c = catOf(h.category_id);
   try { await api('PUT', 'categories', { id: c.id, name: storedName(c.name), emoji: c.emoji, goal: h.limit }); toast(tr`Limit set for ${c.name}`); } finally { await refresh(); }
 }
+/** Keeps the requests left on screen right until the next refresh. */
+const usedAi = () => { const { ai } = S.data; ai.day.left = Math.max(0, ai.day.left - 1); if (ai.left) ai.left--; };
 const PLANS = () => tr`<div class="plans">
   <section class="card"><h3>Free</h3><p><b>€0</b></p><ul><li>Spending, income, savings and limits</li><li>Revolut import, as often as you like</li><li>Salary forecast and spending check</li><li>Upcoming bills and unusual payments</li><li>10 AI requests a month</li></ul></section>
-  <section class="card plus"><h3>✨ Plus</h3><p><b>€3.99 a month</b> or €29 a year</p><ul><li>Everything in Free</li><li>AI chat, up to 30 messages a day</li><li>AI advice and all five analyses every day</li><li>AI sorting for every import</li><li>AI predictions of yearly and uneven bills</li><li>Bill scanner, up to 15 a day</li></ul></section></div>`;
+  <section class="card plus"><h3>✨ Plus</h3><p><b>€3.99 a month</b> or €29 a year</p><ul><li>Everything in Free</li><li>30 AI requests a day, of any kind</li><li>Use them for chat, advice, analyses, sorting, symbols, bill predictions and bill scans</li></ul></section></div>`;
 function buyButtons() {
   if (S.data?.pay.subscribed) return '';
   if (S.data?.pay.onSale && !S.data.user.owner) return tr`<p class="soft">The account owner can buy Plus for everyone in this account.</p>`;
@@ -396,7 +398,7 @@ async function analysisSheet(kind) {
   const waiting = sheet.firstChild;
   try {
     if (!S.data.ai.on) { await api('PUT', 'ai', { on: true }); S.data.ai.on = true; }
-    const result = await api('POST', 'analysis', { kind, today: today(), lang: LANG });
+    const result = await api('POST', 'analysis', { kind, today: today(), lang: LANG }); usedAi();
     S.analyses[kind] = { key, result };
     if (sheet.open && sheet.firstChild === waiting) showAnalysis(title, result);
   } catch (e) {
@@ -441,7 +443,7 @@ function showAnalysis(title, r) {
 }
 const looseCount = () => S.data.totals.reduce((n, t) => n + (t.kind === 'expense' && !t.category_id ? t.n : 0), 0);
 function tips() {
-  const { available, on, tips: list, date, left, of } = S.data.ai;
+  const { available, on, tips: list, date, left, of, day } = S.data.ai;
   if (!available) return '';
   const loose = looseCount();
   return tr`<section class="card"><h2>AI helper</h2>
@@ -453,7 +455,7 @@ function tips() {
     <div><h3>Look closer</h3></div>
     <div class="tiles">${Object.entries(ANALYSES).map(([id, [emoji, name, hint]]) => `<button class="btn quiet" data-analysis="${id}"><span aria-hidden="true">${emoji}</span><b>${name}</b><span class="small soft">${hint}</span></button>`).join('')}</div>
     <p class="small soft">Sends totals per category, how many payments they hold and your salary forecast to an external AI service outside the EU. It never sends your name, notes, shops, a list of your payments, or the names of categories you created. <a href="/privacy.html${LANG === 'en' ? '' : `#${LANG}`}">Privacy</a></p>
-    ${left === null ? '' : tr`<p class="small">${left} of ${of} AI requests left this month. ${S.data.user.plan === 'plus' ? '' : tr`<button class="link" data-plans>See Plus</button>`}</p>`}
+    ${left === null ? tr`<p class="small">${day.left} of ${day.of} AI requests left today.</p>` : tr`<p class="small">${left} of ${of} AI requests left this month. ${S.data.user.plan === 'plus' ? '' : tr`<button class="link" data-plans>See Plus</button>`}</p>`}
     ${on || S.check.guesses.length ? tr`<button class="link small soft" data-ai="off">Turn off advice and delete it</button>` : ''}</section>`;
 }
 /* ---------- chat ---------- */
@@ -483,7 +485,7 @@ function wireChat() {
     S.chat.push({ role: 'user', text: message });
     S.waiting = true; showChat();
     attempt(async () => {
-      try { const r = await api('POST', 'chat', { message, history, today: today(), lang: LANG }); S.chat.push({ role: 'assistant', text: r.reply, add: r.add }); }
+      try { const r = await api('POST', 'chat', { message, history, today: today(), lang: LANG }); usedAi(); S.chat.push({ role: 'assistant', text: r.reply, add: r.add }); }
       catch (x) { S.chat.pop(); S.draft = message; throw x; }
       finally { S.waiting = false; if (S.data && S.tab === 'chat') showChat(); }
     });
@@ -780,7 +782,7 @@ function more() {
       ${S.data.people.map((p) => (u.owner && !p.me ? `<button class="tx row" data-person="${p.id}"><span class="grow clip">${esc(p.username)}</span><span class="soft" aria-hidden="true">›</span></button>` : `<div class="row line"><span class="grow clip">${esc(p.username)} ${p.me ? tr`(you)` : ''}</span><span class="soft small">${p.owner ? tr`Owner` : p.admin ? tr`Administrator` : ''}</span></div>`)).join('')}
       ${u.owner ? tr`<button class="btn quiet" id="addperson">Add person</button>` : tr`<p class="soft small">Only the owner can add or remove people.</p>`}
       ${S.data.visits.length ? tr`<p class="soft small">The administrator opened this account on: ${S.data.visits.map((d) => esc(shortDate(d))).join('; ')}.</p>` : ''}</section>
-    <section class="card"><h2>Your plan</h2><p>${u.plan === 'plus' ? tr`✨ Plus${u.given ? (u.until ? tr` until ${esc(shortDate(u.until))}` : '') : u.paid ? tr`, paid until ${esc(shortDate(u.paid))}` : ''}` : tr`Free, with ${S.data.ai.left ?? 0} of ${S.data.ai.of ?? 0} AI requests left this month`}</p><button class="btn quiet" data-plans>Compare plans</button>${S.data.pay.subscribed && u.owner ? (S.data.pay.portal ? tr`<a class="btn quiet" href="${esc(S.data.pay.portal)}">Manage or cancel subscription</a><p class="small soft">Opens Stripe. Use the email address you paid with.</p>` : tr`<p class="small soft">To cancel, use the link in your Stripe receipt or ask the administrator.</p>`) : ''}</section>
+    <section class="card"><h2>Your plan</h2><p>${u.plan === 'plus' ? tr`✨ Plus${u.given ? (u.until ? tr` until ${esc(shortDate(u.until))}` : '') : u.paid ? tr`, paid until ${esc(shortDate(u.paid))}` : ''}` : tr`Free, with ${S.data.ai.left ?? 0} of ${S.data.ai.of ?? 0} AI requests left this month`}</p>${S.data.ai.available && S.data.ai.left === null ? tr`<p>${S.data.ai.day.left} of ${S.data.ai.day.of} AI requests left today.</p>` : ''}<button class="btn quiet" data-plans>Compare plans</button>${S.data.pay.subscribed && u.owner ? (S.data.pay.portal ? tr`<a class="btn quiet" href="${esc(S.data.pay.portal)}">Manage or cancel subscription</a><p class="small soft">Opens Stripe. Use the email address you paid with.</p>` : tr`<p class="small soft">To cancel, use the link in your Stripe receipt or ask the administrator.</p>`) : ''}</section>
     <section class="card"><h2>💡 Feature requests</h2><p class="soft">Missing something? Send your idea and see what is planned.</p><button class="btn quiet" data-ideas>Open feature requests</button></section>
     <section class="card"><h2>Account</h2><p class="soft">Signed in as ${esc(u.username)}</p>
       ${u.acting ? '' : tr`<button class="btn quiet" id="pw">Change password</button>`}

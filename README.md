@@ -17,7 +17,7 @@ Live: https://mysss.vercel.app
 | | Free | Plus (€3.99 a month or €29 a year) |
 |---|---|---|
 | Everything except AI | Yes | Yes |
-| AI requests | 10 a month in total | Daily limits: 30 chat messages, 15 analyses, 10 advice updates, 5 sorts, 5 bill predictions, 5 symbol suggestions, 15 scanned bills |
+| AI requests | 10 a month in total | 30 a day in total, of any kind |
 
 ## Run it on your computer
 
@@ -72,7 +72,7 @@ When an update changes `lib/schema.sql`, run `npm run migrate` before publishing
 
 ## How it works
 
-- **Plans:** Free has 10 AI requests a month, Plus has daily limits. An account owns the data and the plan, and up to 10 people can log in to it (`user_id` in the data tables is the account's id). Admins manage all of it on a separate page, `/admin` (`public/admin.js`): tenants with their plan, people, payments and AI limits, a small CRM (what each tenant paid and cost, status, contact, follow-up date and notes), AI use, and Stripe.
+- **Plans:** Free has 10 AI requests a month, Plus has 30 a day of any kind (`DAY_AI` in `lib/app.js`). An account owns the data and the plan, and up to 10 people can log in to it (`user_id` in the data tables is the account's id). Admins manage all of it on a separate page, `/admin` (`public/admin.js`): tenants with their plan, people, payments and AI limits, a small CRM (what each tenant paid and cost, status, contact, follow-up date and notes), AI use, and Stripe.
 - **Several tenants per login:** `members` says who can use which tenant and who owns it. On `/admin` an admin can give an existing login more tenants. After logging in the account used last opens (`sessions.account_id`), and they can switch at any time. Admins can switch to `/admin` in the same place; they can add themselves to a tenant, where they are then a normal member. An owner can't reset the password of someone who also uses another tenant.
 - **Opening a tenant:** an admin can open a tenant's account for up to an hour with their own password. That sets `sessions.as_account`, is recorded in `admin_visits` and shown to the tenant under More. AI, passwords, people and deleting are off meanwhile. Pages send `X-Account`, so one opened for another account is refused.
 - **Duplicates:** `lib/duplicates.js` leaves out statement payments the account already has: the same row, the same payment from another format or language (same second, amount and currency), or one typed by hand (same day and amount). The user can tick one to save it anyway. Typing the same payment twice asks first.
