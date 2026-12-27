@@ -187,9 +187,9 @@ test('AI tips: opt-in, cached, limited', async () => {
   assert.equal((await u('GET', 'bootstrap')).body.ai.tips[0].save, 5);
   reply = '   ';
   const codes = [];
-  for (let i = 0; i < 3; i++) { await u('POST', 'transactions', tx({ amount: 100000 })); codes.push((await get()).status); }
-  assert.deepEqual(codes, [502, 502, 429]);
-  assert.equal(sent.length, 3);
+  for (let i = 0; i < 10; i++) { await u('POST', 'transactions', tx({ amount: 100000 })); codes.push((await get()).status); }
+  assert.deepEqual(codes, [...Array(9).fill(502), 429]);
+  assert.equal(sent.length, 10);
   await u('PUT', 'ai', { on: false });
   assert.equal((await u('GET', 'bootstrap')).body.ai.tips, undefined);
 });
