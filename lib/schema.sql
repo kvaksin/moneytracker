@@ -118,9 +118,72 @@ alter table settings add column if not exists words text;
 create table if not exists stripe_subs (
   id text primary key,
   user_id uuid references users(id) on delete cascade,
-  paid_until date,
   ended boolean not null default false
 );
 create index if not exists stripe_subs_user on stripe_subs (user_id);
 -- Kept apart from plan_until, so a payment never overwrites what an admin gave by hand, or the other way round.
 alter table users add column if not exists stripe_until date;
+-- An account (tenant) owns the data, the plan and the AI limits. Its users only log in to it.
+-- In every table except sessions, user_id holds the ACCOUNT's id: accounts made before this change
+-- took over the id of their only user, so existing rows needed no rewriting.
+create table if not exists accounts (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  currency text not null default 'EUR',
+  plan text not null default 'auto' check (plan in ('auto','plus','free')), -- auto follows payments; the others are set by an admin
+  plan_since date,
+  plan_until date,
+  stripe_until date,
+  ai_opt_in boolean not null default false,
+  ai_month text,
+  ai_used int not null default 0,
+  ai_blocked boolean not null default false,
+  ai_allowance int,
+  ai_cap_micros bigint,
+  salary text[],
+  created_at timestamptz not null default now()
+);
+alter table users add column if not exists account_id uuid references accounts(id) on delete cascade;
+alter table users add column if not exists owner boolean not null default false;
+insert into accounts (id, name, currency, plan, plan_since, plan_until, stripe_until, ai_opt_in, ai_month, ai_used, ai_blocked, ai_allowance, ai_cap_micros, salary, created_at)
+  select id, username, currency, case when plan='plus' then 'plus' else 'auto' end, plan_since, plan_until, stripe_until, ai_opt_in, ai_month, ai_used, ai_blocked, ai_allowance, ai_cap_micros, salary, created_at
+  from users where account_id is null on conflict (id) do nothing;
+-- The copied columns on users are no longer read or written.
+update users set account_id=id, owner=true where account_id is null;
+alter table users alter column account_id set not null;
+create index if not exists users_account on users (account_id);
+create unique index if not exists users_one_owner on users (account_id) where owner;
+alter table categories drop constraint if exists categories_user_id_fkey;
+alter table categories drop constraint if exists categories_account_fkey;
+alter table categories add constraint categories_account_fkey foreign key (user_id) references accounts(id) on delete cascade;
+alter table transactions drop constraint if exists transactions_user_id_fkey;
+alter table transactions drop constraint if exists transactions_account_fkey;
+alter table transactions add constraint transactions_account_fkey foreign key (user_id) references accounts(id) on delete cascade;
+alter table rules drop constraint if exists rules_user_id_fkey;
+alter table rules drop constraint if exists rules_account_fkey;
+alter table rules add constraint rules_account_fkey foreign key (user_id) references accounts(id) on delete cascade;
+alter table insights drop constraint if exists insights_user_id_fkey;
+alter table insights drop constraint if exists insights_account_fkey;
+alter table insights add constraint insights_account_fkey foreign key (user_id) references accounts(id) on delete cascade;
+alter table ai_usage drop constraint if exists ai_usage_user_id_fkey;
+alter table ai_usage drop constraint if exists ai_usage_account_fkey;
+alter table ai_usage add constraint ai_usage_account_fkey foreign key (user_id) references accounts(id) on delete cascade;
+alter table ai_daily drop constraint if exists ai_daily_user_id_fkey;
+alter table ai_daily drop constraint if exists ai_daily_account_fkey;
+alter table ai_daily add constraint ai_daily_account_fkey foreign key (user_id) references accounts(id) on delete cascade;
+alter table stripe_subs drop constraint if exists stripe_subs_user_id_fkey;
+alter table stripe_subs drop constraint if exists stripe_subs_account_fkey;
+alter table stripe_subs add constraint stripe_subs_account_fkey foreign key (user_id) references accounts(id) on delete cascade;
+-- Each paid Stripe invoice. A reverted one no longer counts towards the paid date.
+create table if not exists payments (
+  id text primary key,
+  sub_id text not null,
+  amount bigint not null,
+  currency text not null,
+  paid_at timestamptz not null,
+  paid_until date not null,
+  reverted_at timestamptz,
+  refund_id text
+);
+create index if not exists payments_sub on payments (sub_id);
+alter table stripe_subs drop column if exists paid_until;

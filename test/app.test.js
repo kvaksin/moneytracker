@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto';
-import { stripeHook, stripeLink } from '../lib/stripe.js';
+import { stripeHook, stripeLink, stripeApi } from '../lib/stripe.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -54,7 +54,7 @@ test('accounts cannot see or touch each other', async () => {
   assert.equal(mine.length, 1);
   assert.equal(mine[0].amount, 1250);
   assert.equal(mine[0].category_id, cat.id);
-  await assert.rejects(q(`update transactions set category_id=(select c.id from categories c join users u on u.id=c.user_id where u.username='bob' and c.kind='expense' limit 1) where id=$1`, [id]));
+  await assert.rejects(q(`update transactions set category_id=(select c.id from categories c join users u on u.account_id=c.user_id where u.username='bob' and c.kind='expense' limit 1) where id=$1`, [id]));
 });
 
 test('category kind must match, deletion uncategorises', async () => {
@@ -180,7 +180,7 @@ test('AI tips: opt-in, cached, limited', async () => {
   };
   const get = async () => (await u('POST', 'tips', { today: '2026-12-27' }));
   await u('POST', 'signup', { username: 'hugo.private', password: pw });
-  await q(`update users set plan='plus' where username='hugo.private'`);
+  await q(`update accounts set plan='plus' where name='hugo.private'`);
   await u('POST', 'transactions', tx({ note: 'Secret Shop' }));
   assert.equal((await get()).status, 403);
   await u('PUT', 'ai', { on: true });
@@ -258,38 +258,97 @@ test('transfers between own accounts cancel out', async () => {
   assert.equal((await list()).filter((t) => t.own).length, 0);
 });
 
-test('admin manages users, regular users cannot', async () => {
-  const a = client('20'), u = client('21'), n = client('22');
+test('admin manages accounts and people, others cannot', async () => {
+  const a = client('20'), u = client('21'), n = client('22'), m = client('23');
   await a('POST', 'signup', { username: 'boss', password: pw });
   await u('POST', 'signup', { username: 'regular', password: pw, is_admin: true });
   const uid = (await q(`select id from users where username='regular'`))[0].id;
-  const aid = (await q(`select id from users where username='boss'`))[0].id;
+  const [{ id: aid, account_id: home }] = await q(`select id, account_id from users where username='boss'`);
   for (const c of [a, u]) {
-    for (const m of ['GET', 'POST', 'PUT', 'DELETE']) assert.equal((await c(m, 'users', { id: uid, username: 'sneaky', password: pw })).status, 403);
+    for (const x of [['GET', 'accounts'], ['POST', 'accounts'], ['PUT', 'accounts'], ['DELETE', 'accounts'], ['POST', 'users'], ['PUT', 'users'], ['DELETE', 'users'], ['POST', 'revert']]) assert.equal((await c(...x, { id: uid, username: 'sneaky', password: pw })).status, 403, x.join());
   }
-  assert.equal((await n('GET', 'users')).status, 401);
+  assert.equal((await n('GET', 'accounts')).status, 401);
   await q(`update users set is_admin=true where username='boss'`);
 
-  assert.equal((await a('POST', 'users', { username: 'Newbie', password: 'short' })).status, 400);
-  assert.equal((await a('POST', 'users', { username: 'Newbie', password: 'first-pass-1' })).status, 200);
-  assert.equal((await a('POST', 'users', { username: 'newbie', password: 'first-pass-1' })).status, 409);
+  assert.equal((await a('POST', 'accounts', { username: 'Newbie', password: 'short' })).status, 400);
+  assert.equal((await a('POST', 'accounts', { name: 'The Newbies', username: 'Newbie', password: 'first-pass-1' })).status, 200);
+  assert.equal((await a('POST', 'accounts', { username: 'newbie', password: 'first-pass-1' })).status, 409);
+  assert.equal((await q(`select 1 from accounts where name='newbie'`)).length, 0); // no empty account left behind
   assert.equal((await n('POST', 'login', { username: 'newbie', password: 'first-pass-1' })).status, 200);
   const boot = (await n('GET', 'bootstrap')).body;
-  assert.equal(boot.user.admin, false);
-  assert.equal(boot.categories.length, 15);
-  const list = (await a('GET', 'users')).body, nid = list.find((x) => x.username === 'newbie').id;
-  assert.deepEqual(Object.keys(list[0]).sort(), ['admin', 'allowance', 'blocked', 'cap', 'created', 'given', 'id', 'paid', 'plan', 'since', 'until', 'used', 'username']);
+  assert.deepEqual([boot.user.admin, boot.user.owner, boot.user.account, boot.categories.length], [false, true, 'The Newbies', 15]);
+  const find = async () => (await a('GET', 'accounts')).body.find((x) => x.name === 'The Newbies');
+  const account = await find(), id = account.id, nid = account.people[0].id;
+  assert.deepEqual(Object.keys(account).sort(), ['admin', 'allowance', 'blocked', 'cap', 'created', 'given', 'id', 'last', 'mode', 'name', 'paid', 'people', 'plan', 'since', 'subscribed', 'until', 'used']);
+  assert.deepEqual(Object.keys(account.people[0]).sort(), ['admin', 'id', 'owner', 'username']);
 
   assert.equal((await a('PUT', 'users', { id: nid, password: 'second-pass-2' })).status, 200);
   assert.equal((await n('GET', 'bootstrap')).status, 401);
-  assert.equal((await n('POST', 'login', { username: 'newbie', password: 'first-pass-1' })).status, 401);
   assert.equal((await n('POST', 'login', { username: 'newbie', password: 'second-pass-2' })).status, 200);
+  assert.equal((await a('POST', 'users', { account: id, username: 'helper', password: 'third-pass-3' })).status, 200);
+  assert.equal((await m('POST', 'login', { username: 'helper', password: 'third-pass-3' })).status, 200);
+  const hid = (await find()).people[1].id;
+  assert.equal((await a('DELETE', 'users', { id: nid, password: pw })).status, 400); // the owner stays
+  assert.equal((await a('PUT', 'users', { id: hid, owner: true })).status, 200);
+  assert.deepEqual((await find()).people.map((p) => [p.username, p.owner]), [['helper', true], ['newbie', false]]);
+  assert.equal((await a('DELETE', 'users', { id: nid, password: pw })).status, 200);
+  assert.equal((await n('GET', 'bootstrap')).status, 401);
+  assert.equal((await a('PUT', 'accounts', { id, name: 'Renamed' })).status, 200);
 
   assert.equal((await a('PUT', 'users', { id: aid, password: 'whatever-9' })).status, 403);
   assert.equal((await a('DELETE', 'users', { id: aid, password: pw })).status, 403);
-  assert.equal((await a('DELETE', 'users', { id: nid, password: 'wrong-one' })).status, 403);
-  assert.equal((await a('DELETE', 'users', { id: nid, password: pw })).status, 200);
-  assert.equal((await n('GET', 'bootstrap')).status, 401);
+  assert.equal((await a('DELETE', 'accounts', { id: home, password: pw })).status, 403);
+  assert.equal((await a('PUT', 'accounts', { id: home, plan: 'free' })).status, 403);
+  assert.equal((await a('DELETE', 'accounts', { id, password: 'wrong-one' })).status, 403);
+  assert.equal((await a('DELETE', 'accounts', { id, password: pw })).status, 200);
+  assert.equal((await m('GET', 'bootstrap')).status, 401);
+  assert.equal((await q(`select 1 from categories where user_id=$1`, [id])).length + (await q(`select 1 from users where username='helper'`)).length, 0);
+});
+
+test('people in one account share data and plan; other accounts stay separate', async () => {
+  const o = client('130'), m = client('131'), x = client('132');
+  await o('POST', 'signup', { username: 'olga.owner', password: pw }); await x('POST', 'signup', { username: 'stranger', password: pw });
+  assert.equal((await o('POST', 'people', { username: 'mia', password: pw })).status, 200);
+  assert.equal((await o('POST', 'people', { username: 'stranger', password: pw })).status, 409); // can't pull someone else in
+  await m('POST', 'login', { username: 'mia', password: pw });
+  const boot = async (c) => (await c('GET', 'bootstrap')).body, list = async (c) => (await c('GET', 'transactions', null, 'month=all')).body;
+  const cat = (await boot(o)).categories[0].id;
+  const { id } = (await o('POST', 'transactions', tx({ category_id: cat }))).body;
+  assert.equal((await list(m))[0].id, id);
+  assert.equal((await m('PUT', 'transactions', tx({ id, amount: 777, category_id: cat }))).status, 200);
+  assert.equal((await list(o))[0].amount, 777);
+  assert.equal((await list(x)).length, 0);
+  assert.equal((await x('PUT', 'transactions', tx({ id }))).status, 404);
+  assert.deepEqual((await boot(m)).people.map((p) => [p.username, p.owner, p.me]), [['olga.owner', true, false], ['mia', false, true]]);
+  assert.deepEqual((await boot(x)).people.map((p) => p.username), ['stranger']);
+
+  await q(`update accounts set plan='plus' where name='olga.owner'`);
+  assert.deepEqual([(await boot(o)).user.plan, (await boot(m)).user.plan, (await boot(x)).user.plan], ['plus', 'plus', 'free']);
+
+  // Only the owner manages people and AI consent, and only inside their own account.
+  const [mid, oid, xid] = await Promise.all(['mia', 'olga.owner', 'stranger'].map(async (n) => (await q(`select id from users where username=$1`, [n]))[0].id));
+  assert.equal((await m('POST', 'people', { username: 'more', password: pw })).status, 403);
+  assert.equal((await m('PUT', 'people', { id: oid, password: 'taken-over-1' })).status, 403);
+  assert.equal((await m('DELETE', 'people', { id: oid, password: pw })).status, 403);
+  assert.equal((await m('PUT', 'ai', { on: true })).status, 403);
+  assert.equal((await o('PUT', 'people', { id: xid, password: 'taken-over-1' })).status, 404);
+  assert.equal((await o('DELETE', 'people', { id: xid, password: pw })).status, 404);
+  assert.equal((await o('DELETE', 'people', { id: oid, password: pw })).status, 404);
+  await q(`update users set is_admin=true where id=$1`, [mid]);
+  assert.equal((await o('PUT', 'people', { id: mid, password: 'taken-over-1' })).status, 404); // an admin's login can't be taken over
+  await q(`update users set is_admin=false where id=$1`, [mid]);
+
+  // Passwords and sessions belong to the person, not the account.
+  assert.equal((await m('PUT', 'password', { current: pw, next: 'mias-new-word-5' })).status, 200);
+  assert.equal((await o('GET', 'bootstrap')).status, 200);
+  assert.equal((await client('133')('POST', 'login', { username: 'olga.owner', password: pw })).status, 200);
+  // Someone who is not the owner removes only their own login.
+  assert.equal((await m('DELETE', 'account', { password: 'mias-new-word-5' })).status, 200);
+  assert.equal((await list(o)).length, 1);
+  for (let i = 0; i < 9; i++) assert.equal((await o('POST', 'people', { username: `extra${i}`, password: pw })).status, 200);
+  assert.equal((await o('POST', 'people', { username: 'eleventh', password: pw })).status, 400);
+  assert.equal((await o('DELETE', 'account', { password: pw })).status, 200);
+  assert.equal((await q(`select 1 from users where username like 'extra%'`)).length, 0);
 });
 
 test('AI sorting never offers people, and accepts only known categories', () => {
@@ -325,7 +384,7 @@ test('AI sorting sends only confirmed shops and saves only on request', async ()
   assert.ok((await u('GET', 'transactions')).body.every((t) => t.category_id === null));
   assert.deepEqual((await u('PUT', 'sort', { rows: found })).body, { sorted: 2 });
   assert.equal((await u('GET', 'bootstrap')).body.rules.length, 1);
-  const foreign = (await q(`select c.id from categories c join users x on x.id=c.user_id where x.username='bob' and c.kind='expense' limit 1`))[0].id;
+  const foreign = (await q(`select c.id from categories c join users x on x.account_id=c.user_id where x.username='bob' and c.kind='expense' limit 1`))[0].id;
   assert.equal((await u('PUT', 'sort', { rows: [{ merchant: 'x', category_id: foreign }] })).status, 400);
   assert.equal((await u('POST', 'sort', { merchants: ['to maria testova'] })).status, 400);
   assert.equal(sent.length, 1);
@@ -391,13 +450,13 @@ test('own money and savings leave the totals, and future imports follow', async 
 
 test('chat text is scrubbed and the prompt stays small', () => {
   const cats = [{ id: 'g', kind: 'expense', name: 'Groceries', goal: 61000 }, { id: 'j', kind: 'expense', name: 'Loan John Smith' }];
-  const s = (x) => scrub(x, 'joan', cats);
+  const s = (x) => scrub(x, ['joan'], cats);
   assert.equal(s('mail joan@x.com or call +32 470 12 34 56'), 'mail [email] or call [number]');
   assert.equal(s('pay BE68 5390 0754 7034 from Joan'), 'pay [account] from [me]');
   assert.equal(s('GB29 NWBK 6016 1331 9268 19 is mine'), '[account] is mine');
   assert.equal(s('card 4111 1111 1111 1111, spent 1250.50 on 2026-12-24'), 'card [number], spent 1250.50 on 2026-12-24');
   assert.equal(s('is my loan john smith too high vs groceries?'), 'is my Custom expense 1 too high vs groceries?');
-  const p = chatPrompt({ message: 'x'.repeat(5000), history: Array(20).fill({ role: 'user', text: 'Loan John Smith '.repeat(100) }), username: 'joan', categories: cats,
+  const p = chatPrompt({ message: 'x'.repeat(5000), history: Array(20).fill({ role: 'user', text: 'Loan John Smith '.repeat(100) }), names: ['joan'], categories: cats,
     totals: [{ month: '2026-12', currency: 'EUR', kind: 'expense', category_id: 'j', sum: 5000, n: 2 }], currency: 'EUR', today: '2026-12-27' });
   assert.equal(p.history.length, 4);
   assert.ok(JSON.stringify(p).length < 4500);
@@ -479,7 +538,7 @@ test('AI is told to answer in Russian, and import sorting still refuses transfer
   const cats = [{ id: 'g', kind: 'expense', name: 'Groceries' }], totals = [{ month: '2026-12', currency: 'EUR', kind: 'expense', category_id: 'g', sum: 100, n: 1 }];
   assert.match(buildPrompt(cats, totals, 'EUR', '2026-12-27', 'ru').user, /Russian/);
   assert.doesNotMatch(buildPrompt(cats, totals, 'EUR', '2026-12-27').user, /Russian/);
-  assert.match(chatPrompt({ message: 'x', username: 'abc', categories: cats, totals, currency: 'EUR', today: '2026-12-27', lang: 'ru' }).system, /Russian/);
+  assert.match(chatPrompt({ message: 'x', names: ['abc'], categories: cats, totals, currency: 'EUR', today: '2026-12-27', lang: 'ru' }).system, /Russian/);
   const sent = [], h = createApp(q, { ai: async (p) => { sent.push(p); return { text: '{"1":1}', tokens: 1 }; } });
   let cookie = '';
   const u = async (route, body) => { const r = await h({ method: 'POST', route, body, query: new URLSearchParams(), cookieHeader: cookie, ip: '60', contentType: 'application/json' }); if (r.setCookie) cookie = r.setCookie.split(';')[0]; return r; };
@@ -529,7 +588,7 @@ test('AI gets worked-out leftovers and is told which months are incomplete', () 
   assert.equal(f.usual, 140000);
   assert.equal(monthFacts(totals, 'EUR', '2026-12-31').usual, 145000);
   assert.equal(monthFacts(totals.slice(0, 3), 'EUR', '2026-10-20').usual, null);
-  const { system } = chatPrompt({ message: 'x', username: 'abc', categories: [], totals, currency: 'EUR', today: '2026-12-27' });
+  const { system } = chatPrompt({ message: 'x', names: ['abc'], categories: [], totals, currency: 'EUR', today: '2026-12-27' });
   assert.match(system, /Usually left per month: 1400, from 1 complete month\n/);
   assert.match(system, /2026-10 6 \(incomplete\)/);
 });
@@ -567,7 +626,7 @@ test('forecast: month ends, weekends, late salary, no salary', () => {
 
 test('chat gets the forecast without names', () => {
   const ahead = { date: '2027-01-25', amount: 480000, left: 28, now: 390000, bills: [{ merchant: 'secret landlord', amount: 9500, date: '2027-01-10' }], billsDue: 9500, extraSum: 0, daily: 140000, saving: 0, free: 240500, perDay: 5000, canSpend: 13500, month: { income: 480000, spending: 331500, saving: 0, left: 148500 } };
-  const { system } = chatPrompt({ message: 'x', username: 'abc', categories: [], totals: [], currency: 'EUR', today: '2026-12-27', ahead });
+  const { system } = chatPrompt({ message: 'x', names: ['abc'], categories: [], totals: [], currency: 'EUR', today: '2026-12-27', ahead });
   assert.match(system, /next salary about 4800 on 2027-01-25/);
   assert.match(system, /Free until next salary: 2405\./);
   assert.doesNotMatch(system, /secret|landlord/);
@@ -656,7 +715,7 @@ test('AI analyses need opt-in and are limited', async () => {
   let cookie = '';
   const u = async (method, route, body) => { const r = await h({ method, route, body, query: new URLSearchParams(), cookieHeader: cookie, ip: '90', contentType: 'application/json' }); if (r.setCookie) cookie = r.setCookie.split(';')[0]; return r; };
   await u('POST', 'signup', { username: 'tilda', password: pw });
-  await q(`update users set plan='plus' where username='tilda'`);
+  await q(`update accounts set plan='plus' where name='tilda'`);
   const run = (kind) => u('POST', 'analysis', { kind, today: '2026-12-27' });
   assert.equal((await run('small')).status, 403);
   await u('PUT', 'ai', { on: true });
@@ -687,14 +746,14 @@ test('free plan: ten AI answers a month, Plus and admins are not capped', async 
   const codes = await Promise.all(Array.from({ length: 12 }, run)); // at once, so nothing can slip past
   assert.deepEqual([codes.filter((c) => c === 200).length, codes.filter((c) => c === 402).length], [10, 2]);
   assert.equal((await me()).ai.left, 0);
-  const { id } = (await boss('GET', 'users')).body.find((x) => x.username === 'ursula');
-  assert.equal((await u('PUT', 'users', { id, plan: 'plus' })).status, 403);
-  assert.equal((await boss('PUT', 'users', { id, plan: 'gold' })).status, 400);
-  assert.equal((await boss('PUT', 'users', { id, plan: 'plus' })).status, 200);
+  const { id } = (await boss('GET', 'accounts')).body.find((x) => x.name === 'ursula');
+  assert.equal((await u('PUT', 'accounts', { id, plan: 'plus' })).status, 403);
+  assert.equal((await boss('PUT', 'accounts', { id, plan: 'gold' })).status, 400);
+  assert.equal((await boss('PUT', 'accounts', { id, plan: 'plus' })).status, 200);
   assert.equal(await run(), 200);
   assert.deepEqual([(await me()).user.plan, (await me()).ai.left], ['plus', null]);
-  await boss('PUT', 'users', { id, plan: 'free' });
-  await q(`update users set ai_month='2020-01' where id=$1`, [id]);
+  await boss('PUT', 'accounts', { id, plan: 'free' });
+  await q(`update accounts set ai_month='2020-01' where id=$1`, [id]);
   assert.equal((await me()).ai.left, 10); // a new month starts fresh
   assert.equal((await boss('GET', 'bootstrap')).body.user.plan, 'plus');
 });
@@ -717,17 +776,17 @@ test('subscriptions: end dates, renewals and usage', async () => {
   const boss = client('97'), w = client('98');
   await boss('POST', 'signup', { username: 'boss.three', password: pw }); await w('POST', 'signup', { username: 'walter', password: pw });
   await q(`update users set is_admin=true where username='boss.three'`);
-  const row = async () => (await boss('GET', 'users')).body.find((x) => x.username === 'walter'), mine = async () => (await w('GET', 'bootstrap')).body.user;
-  const { id } = await row(), day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10), put = (b) => boss('PUT', 'users', { id, ...b });
+  const row = async () => (await boss('GET', 'accounts')).body.find((x) => x.name === 'walter'), mine = async () => (await w('GET', 'bootstrap')).body.user;
+  const { id } = await row(), day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10), put = (b) => boss('PUT', 'accounts', { id, ...b });
   assert.equal((await put({ plan: 'plus', until: day(-2) })).status, 400);
   assert.equal((await put({ plan: 'plus', until: 'soon' })).status, 400);
-  assert.equal((await w('PUT', 'users', { id, plan: 'plus' })).status, 403);
+  assert.equal((await w('PUT', 'accounts', { id, plan: 'plus' })).status, 403);
   assert.equal((await put({ plan: 'plus', until: day(30) })).status, 200);
   assert.deepEqual([(await mine()).plan, (await mine()).until], ['plus', day(30)]);
-  await q(`update users set plan_since='2026-01-05' where id=$1`, [id]);
+  await q(`update accounts set plan_since='2026-01-05' where id=$1`, [id]);
   await put({ plan: 'plus', until: day(60) });
   assert.equal((await row()).since, '2026-01-05'); // renewing keeps the start
-  await q(`update users set plan_until = current_date - 1 where id=$1`, [id]);
+  await q(`update accounts set plan_until = current_date - 1 where id=$1`, [id]);
   assert.deepEqual([(await mine()).plan, (await row()).plan], ['free', 'free']); // runs out by itself
   await put({ plan: 'plus' });
   assert.deepEqual([(await mine()).until, (await row()).since], [null, day(0)]);
@@ -756,7 +815,7 @@ test('AI use is counted per account and only admins see it', async () => {
   const run = () => a('POST', 'analysis', { kind: 'small', today: '2026-12-27' });
   await run(); await run(); text = 'broken'; await run();
   assert.equal((await a('GET', 'usage')).status, 403);
-  const { id, used } = (await boss('GET', 'users')).body.find((x) => x.username === 'xenia');
+  const { id, used } = (await boss('GET', 'accounts')).body.find((x) => x.name === 'xenia');
   assert.equal(used, 2); // the failed one is free for the user, but was still paid for
   const mine = (await boss('GET', 'usage')).body.filter((x) => x.id === id);
   assert.deepEqual(mine.map(({ requests, input, output, cost }) => [requests, input, output, cost]), [[3, 3000, 600, 810]]);
@@ -772,11 +831,11 @@ test('admins control AI per tenant and for everyone', async () => {
     await p('PUT', 'ai', { on: true });
     await p('POST', 'import', { batch: randomUUID(), rows: [1, 2, 3, 4, 5, 6].map((d) => ({ kind: 'expense', amount: 300, currency: 'EUR', date: `2026-12-1${d}`, note: 'Kiosk', merchant: 'kiosk', key: `s${d}` })) });
   }
-  const run = async (p) => (await p('POST', 'analysis', { kind: 'small', today: '2026-12-27' })).status, people = (await boss('GET', 'users')).body, id = people.find((x) => x.username === 'yara').id;
+  const run = async (p) => (await p('POST', 'analysis', { kind: 'small', today: '2026-12-27' })).status, people = (await boss('GET', 'accounts')).body, id = people.find((x) => x.name === 'yara').id;
   const set = async (x) => (await boss('PUT', 'ai-limits', { id, blocked: false, allowance: null, cap: null, ...x })).status, ai = async () => (await a('GET', 'bootstrap')).body.ai;
   for (const r of [['GET', 'ai-daily'], ['PUT', 'ai-limits', { id, blocked: true }], ['PUT', 'ai-limits', { everyone: true, cap: 0 }]]) assert.equal((await a(...r)).status, 403);
   for (const bad of [{ allowance: -1 }, { allowance: 1.5 }, { cap: 'lots' }]) assert.equal(await set(bad), 400);
-  assert.equal((await boss('PUT', 'ai-limits', { id: people.find((x) => x.username === 'boss.five').id, blocked: true })).status, 403);
+  assert.equal((await boss('PUT', 'ai-limits', { id: people.find((x) => x.name === 'boss.five').id, blocked: true })).status, 403);
 
   await set({ blocked: true });
   assert.deepEqual([await run(a), await run(b), (await ai()).available], [403, 200, false]);
@@ -816,15 +875,15 @@ test('Stripe payments switch Plus on and off', async () => {
   const a = person('120'), b = person('121'), boss = person('122');
   await a('POST', 'signup', { username: 'paula', password: pw }); await b('POST', 'signup', { username: 'quinn', password: pw }); await boss('POST', 'signup', { username: 'boss.six', password: pw });
   await q(`update users set is_admin=true where username='boss.six'`);
-  const boot = async (p) => (await p('GET', 'bootstrap')).body, [{ id }] = await q(`select id from users where username='paula'`);
+  const boot = async (p) => (await p('GET', 'bootstrap')).body, [{ id }] = await q(`select account_id as id from users where username='paula'`);
   assert.equal((await a('PUT', 'pay-pages', { month: 'https://buy.stripe.com/abc' })).status, 403);
   assert.equal((await a('GET', 'pay-pages')).status, 403);
   assert.equal((await boss('PUT', 'pay-pages', { month: 'https://evil.com/abc' })).status, 400);
   assert.equal((await boss('PUT', 'pay-pages', { month: 'https://buy.stripe.com/abc', year: null, portal: 'https://billing.stripe.com/p/login/xyz' })).status, 200);
-  assert.deepEqual((await boot(a)).pay, { month: `https://buy.stripe.com/abc?client_reference_id=${id}`, year: null, portal: null });
+  assert.deepEqual((await boot(a)).pay, { month: `https://buy.stripe.com/abc?client_reference_id=${id}`, year: null, portal: null, subscribed: false, onSale: true });
 
   const day = (n) => Math.floor(now / 1000) + n * 86400, iso = (n) => new Date(day(n) * 1000).toISOString().slice(0, 10), plan = async () => { const { user } = await boot(a); return [user.plan, user.paid]; };
-  const invoice = (sub, n) => ({ parent: { subscription_details: { subscription: sub } }, lines: { data: [{ period: { end: day(n) } }] } }), bought = { mode: 'subscription', subscription: 'sub_1', client_reference_id: id };
+  const invoice = (sub, n) => ({ parent: { subscription_details: { subscription: sub } }, id: `in_${sub}_${n}`, amount_paid: 399, currency: 'eur', lines: { data: [{ period: { end: day(n) } }] } }), bought = { mode: 'subscription', subscription: 'sub_1', client_reference_id: id };
   assert.equal(await send('checkout.session.completed', bought, { key: 'wrong' }), 400);
   assert.equal(await send('checkout.session.completed', bought, { t: day(-1) }), 400);
   assert.equal(await send('invoice.paid', invoice('sub_1', 30), { change: (x) => x.replace('sub_1', 'sub_2') }), 400);
@@ -836,19 +895,19 @@ test('Stripe payments switch Plus on and off', async () => {
   await send('checkout.session.completed', bought); await send('checkout.session.completed', bought);
   assert.deepEqual(await plan(), ['plus', iso(30)]);
   assert.equal((await boot(b)).user.plan, 'free');
-  assert.deepEqual((await boot(a)).pay, { month: null, year: null, portal: 'https://billing.stripe.com/p/login/xyz' });
-  await send('invoice.paid', { subscription: 'sub_1', lines: { data: [{ period: { end: day(60) } }] } }); await send('invoice.paid', invoice('sub_1', 30)); // older style, then a late one
+  assert.deepEqual((await boot(a)).pay, { month: null, year: null, portal: 'https://billing.stripe.com/p/login/xyz', subscribed: true, onSale: true });
+  await send('invoice.paid', { id: 'in_old', subscription: 'sub_1', lines: { data: [{ period: { end: day(60) } }] } }); await send('invoice.paid', invoice('sub_1', 30)); // older style, then a late one
   assert.deepEqual(await plan(), ['plus', iso(60)]);
-  await boss('PUT', 'users', { id, plan: 'free' }); // what was paid for stays
+  await boss('PUT', 'accounts', { id, plan: 'plus' }); await boss('PUT', 'accounts', { id, plan: 'auto' }); // what was paid for stays
   assert.deepEqual(await plan(), ['plus', iso(60)]);
   await send('customer.subscription.deleted', { id: 'sub_1' });
   assert.deepEqual(await plan(), ['free', null]);
 
   await send('checkout.session.completed', { ...bought, subscription: 'sub_3' }); await send('invoice.paid', invoice('sub_3', -2));
   assert.equal((await plan())[0], 'plus'); // grace while Stripe retries
-  await q(`update users set stripe_until=current_date-4 where id=$1`, [id]);
+  await q(`update accounts set stripe_until=current_date-4 where id=$1`, [id]);
   assert.equal((await plan())[0], 'free');
-  await boss('PUT', 'users', { id, plan: 'plus' }); await send('customer.subscription.deleted', { id: 'sub_3' });
+  await boss('PUT', 'accounts', { id, plan: 'plus' }); await send('customer.subscription.deleted', { id: 'sub_3' });
   assert.equal((await plan())[0], 'plus'); // a gift outlives the subscription
   await send('checkout.session.completed', { ...bought, subscription: 'sub_4', client_reference_id: randomUUID() });
   assert.equal((await q(`select 1 from stripe_subs where id='sub_4'`)).length, 0);
@@ -860,4 +919,75 @@ test('no app route is hidden behind a separate function', () => {
   const names = [...readFileSync(new URL('../lib/app.js', import.meta.url), 'utf8').matchAll(/async '[A-Z]+ ([\w-]+)'/g)].map((m) => m[1]);
   assert.ok(names.length > 20 && files.includes('stripe'));
   assert.deepEqual(names.filter((n) => files.includes(n)), []);
+});
+
+test('admin switches plans by hand and takes back the last payment', async () => {
+  const secret = 'whsec_test', calls = []; let fail = null;
+  const refunds = { refund: async (x) => { calls.push(['refund', x]); if (fail === 'refund') throw new Error('No money'); return 're_1'; }, cancel: async (x) => { calls.push(['cancel', x]); if (fail === 'cancel') throw new Error('Busy'); } };
+  const h = createApp(q, { stripe: true, refunds }), plain = createApp(q, { stripe: true });
+  const person = (ip, app = h) => { let cookie = ''; return async (method, route, body) => { const r = await app({ method, route, body, query: new URLSearchParams(), cookieHeader: cookie, ip, contentType: 'application/json' }); if (r.setCookie) cookie = r.setCookie.split(';')[0]; return r; }; };
+  const send = async (type, object) => { const raw = JSON.stringify({ type, data: { object } }), t = Math.floor(Date.now() / 1000); await stripeHook(q, secret, raw, `t=${t},v1=${createHmac('sha256', secret).update(`${t}.${raw}`).digest('hex')}`); };
+  const a = person('140'), boss = person('141'), old = person('142', plain);
+  await a('POST', 'signup', { username: 'rita.pays', password: pw }); await boss('POST', 'signup', { username: 'boss.seven', password: pw });
+  await q(`update users set is_admin=true where username='boss.seven'`); await old('POST', 'login', { username: 'boss.seven', password: pw });
+  const row = async () => (await boss('GET', 'accounts')).body.find((x) => x.name === 'rita.pays'), { id } = await row();
+  const now = Math.floor(Date.now() / 1000), pay = (n, days, at) => send('invoice.paid', { id: `in_${n}`, subscription: 'sub_r', amount_paid: 399, currency: 'eur', status_transitions: { paid_at: at }, lines: { data: [{ period: { end: now + days * 86400 } }] } });
+  const set = async (plan) => { await boss('PUT', 'accounts', { id, plan }); const x = await row(); return [x.plan, x.mode]; };
+  const revert = async (b, by = boss) => { const r = await by('POST', 'revert', { id, password: pw, ...b }); return [r.status, r.body.refunded, r.body.problem]; };
+
+  assert.deepEqual(await set('plus'), ['plus', 'plus']); assert.deepEqual(await set('auto'), ['free', 'auto']);
+  assert.equal((await revert({ payment: 'in_1' }))[0], 409); // nothing paid yet
+  await send('checkout.session.completed', { mode: 'subscription', subscription: 'sub_r', client_reference_id: id });
+  await pay(1, 5, now - 86400 * 25); await pay(2, 35, now - 60);
+  assert.deepEqual([(await row()).plan, (await row()).last.id, (await row()).last.amount, (await row()).last.currency], ['plus', 'in_2', 399, 'EUR']);
+  assert.deepEqual(await set('free'), ['free', 'free']); // by hand wins over a payment
+  assert.equal((await a('GET', 'bootstrap')).body.pay.month, null); // still subscribed, so no second purchase
+  await pay(2, 35, now - 60); assert.equal((await row()).plan, 'free'); // the same message again changes nothing
+  await pay(3, 65, now); assert.deepEqual([(await row()).plan, (await row()).mode], ['plus', 'auto']); // a new payment does
+
+  assert.equal((await revert({ payment: 'in_2' }))[0], 409);
+  assert.equal((await revert({ payment: 'in_3', password: 'wrong' }))[0], 403);
+  assert.equal((await revert({ payment: 'in_3', refund: true }, old))[0], 400); // not connected
+  fail = 'refund';
+  assert.equal((await revert({ payment: 'in_3', refund: true, stop: true }))[0], 502);
+  assert.equal((await row()).last.id, 'in_3'); // unchanged after a failed refund
+  fail = null; calls.length = 0;
+  assert.deepEqual(await revert({ payment: 'in_3', refund: true }), [200, true, null]);
+  assert.deepEqual(calls, [['refund', 'in_3']]);
+  assert.deepEqual([(await row()).plan, (await row()).last.id], ['plus', 'in_2']); // the one before still counts
+  await pay(3, 65, now); assert.equal((await row()).last.id, 'in_2'); // a repeated message doesn't bring it back
+  fail = 'cancel';
+  assert.deepEqual(await revert({ payment: 'in_2', stop: true }, boss), [200, false, 'Busy']);
+  assert.equal((await row()).subscribed, true);
+  fail = null;
+  assert.deepEqual(await revert({ payment: 'in_1', stop: true }), [200, false, null]);
+  assert.deepEqual([(await row()).plan, (await row()).last, (await row()).subscribed], ['free', null, false]);
+});
+
+test('Stripe refund and cancel requests', async () => {
+  const seen = []; let answer = { status: 200 };
+  const api = stripeApi('rk_x', async (url, o) => {
+    seen.push([o.method, url.replace('https://api.stripe.com/v1/', ''), String(o.body ?? ''), o.headers['Idempotency-Key']]);
+    if (o.method === 'GET') return Response.json({ data: [{ payment: { type: 'payment_intent', payment_intent: 'pi_1' } }] });
+    return Response.json(answer.body ?? { id: 're_9' }, { status: answer.status });
+  });
+  assert.equal(stripeApi(undefined), null);
+  assert.equal(await api.refund('in_1'), 're_9');
+  assert.deepEqual(seen, [['GET', 'invoice_payments?invoice=in_1&status=paid', '', undefined], ['POST', 'refunds', 'payment_intent=pi_1', 'refund-in_1']]);
+  answer = { status: 400, body: { error: { code: 'charge_already_refunded', message: 'x' } } };
+  assert.equal(await api.refund('in_1'), 'already refunded');
+  answer = { status: 403, body: { error: { message: 'Not allowed' } } };
+  await assert.rejects(api.refund('in_1'), /Not allowed/);
+  await assert.rejects(api.cancel('sub_1'), /Not allowed/);
+  answer = { status: 404, body: { error: { code: 'resource_missing', message: 'gone' } } };
+  await api.cancel('sub_1');
+  assert.deepEqual(seen.at(-1).slice(0, 2), ['DELETE', 'subscriptions/sub_1']);
+});
+
+test('every screen the app can open exists', () => {
+  const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const screens = /\$\{\{ ([\w, ]+) \}\[S\.tab\]\(\)\}/.exec(app)[1].split(', ');
+  assert.ok(screens.length > 6);
+  assert.deepEqual(screens.filter((s) => !new RegExp(`^function ${s}\\(`, 'm').test(app)), []);
+  assert.deepEqual([...app.matchAll(/data-tab="(\w+)"/g)].map((m) => m[1]).filter((t) => !screens.includes(t)), []);
 });

@@ -16,7 +16,7 @@ const caps = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const monthName = (m, o = { month: 'long', year: 'numeric' }) => caps(new Date(`${m}-01T12:00`).toLocaleDateString(LOCALE, o).replace(/\s+г\.$/, ''));
 const dayName = (d) => d === today() ? tr`Today` : caps(new Date(`${d}T12:00`).toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'long' }));
 
-const S = { data: null, tab: 'overview', month: today().slice(0, 7), cur: 'EUR', tx: [], filter: null, review: null, auth: 'signup', users: [], usage: [], ai: null, stripe: null, check: null, chat: [], analyses: {} };
+const S = { data: null, tab: 'overview', month: today().slice(0, 7), cur: 'EUR', tx: [], filter: null, review: null, auth: 'signup', accounts: null, usage: [], ai: null, stripe: null, check: null, chat: [], analyses: {} };
 
 function money(cents, cur = S.cur) {
   try { return new Intl.NumberFormat(LOCALE, { style: 'currency', currency: cur }).format(cents / 100); }
@@ -89,7 +89,7 @@ const svg = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>
 function render() {
   if (!S.data) return renderLanding();
   const tab = (id, label) => `<button data-tab="${id}" ${S.tab === id ? 'aria-current="page"' : ''}>${svg(id)}${label}</button>`;
-  app.innerHTML = tr`<main>${{ overview, activity, categories, more, importer, users, subs, tenants, payments, chat }[S.tab]()}</main>
+  app.innerHTML = tr`<main>${{ overview, activity, categories, more, importer, accounts, tenants, payments, chat }[S.tab]()}</main>
     <nav class="bar"><div>${tab('overview', tr`Overview`)}${tab('activity', tr`Activity`)}
     <button class="add" data-add aria-label="Add money in or out">${svg('add')}</button>
     ${tab('categories', tr`Categories`)}${tab('more', tr`More`)}</div></nav>`;
@@ -255,6 +255,8 @@ const PLANS = () => tr`<div class="plans">
   <section class="card"><h3>Free</h3><p><b>€0</b></p><ul><li>Spending, income, savings and limits</li><li>Revolut import, as often as you like</li><li>Salary forecast and spending check</li><li>10 AI requests a month</li></ul></section>
   <section class="card plus"><h3>✨ Plus</h3><p><b>€3.99 a month</b> or €29 a year</p><ul><li>Everything in Free</li><li>AI chat, up to 30 messages a day</li><li>AI advice and all five analyses every day</li><li>AI sorting for every import</li><li>Bill scanner, up to 15 a day</li></ul></section></div>`;
 function buyButtons() {
+  if (S.data?.pay.subscribed) return '';
+  if (S.data?.pay.onSale && !S.data.user.owner) return tr`<p class="soft">The account owner can buy Plus for everyone in this account.</p>`;
   const { month, year } = S.data?.pay ?? {};
   if (!month && !year) return tr`<p class="soft">Plus can’t be bought yet: payments are coming later.</p>`;
   return tr`${month ? tr`<a class="btn" href="${esc(month)}">Buy Plus monthly</a>` : ''}${year ? tr`<a class="btn ${month ? 'quiet' : ''}" href="${esc(year)}">Buy Plus yearly</a>` : ''}
@@ -517,6 +519,7 @@ function categories() {
 function more() {
   const u = S.data.user;
   return tr`<h1>More</h1>
+    ${u.admin ? tr`<section class="card"><h2>🛠 Admin</h2><p class="soft">Only you see this. Accounts, plans, AI use and payments for the whole app.</p><button class="btn" data-tab="accounts">Accounts and plans</button><button class="btn quiet" data-tab="tenants">🤖 AI use by tenant</button><button class="btn quiet" data-tab="payments">💳 Stripe payments</button></section>` : ''}
     <section class="card"><h2>Revolut</h2><p class="soft">Bring in your statement. Payments you already imported are skipped, so you can do this as often as you like. Have a joint account? Import both statements, and transfers between them cancel out.</p>
       <button class="btn" data-tab="importer">Import statement</button>
       ${S.data.imports.length ? `<div>${S.data.imports.map((b) => tr`<div class="row line"><span class="grow small">${b.n} payments<br><span class="soft">${b.first} to ${b.last}</span></span><button class="link small" data-undo="${b.id}">Remove</button></div>`).join('')}</div>` : ''}</section>
@@ -524,26 +527,22 @@ function more() {
     <section class="card"><h2>Language</h2><div class="seg" role="group" aria-label="Language">${langButtons()}</div></section>
     <section class="card"><h2>Your data</h2><label class="field">Main currency<select id="currency">${[...new Set([u.currency, ...CURRENCIES])].map((c) => `<option ${c === u.currency ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
       <button class="btn quiet" id="export">Download everything as CSV</button></section>
-    ${u.admin ? tr`<section class="card"><h2>Users</h2><p class="soft">Add people, change their passwords or remove them.</p><button class="btn quiet" data-tab="users">Manage users</button><button class="btn quiet" data-tab="subs">Subscriptions</button><button class="btn quiet" data-tab="tenants">🤖 AI use by tenant</button><button class="btn quiet" data-tab="payments">💳 Stripe payments</button></section>` : ''}
-    <section class="card"><h2>Your plan</h2><p>${u.plan === 'plus' ? tr`✨ Plus${u.given ? (u.until ? tr` until ${esc(shortDate(u.until))}` : '') : u.paid ? tr`, paid until ${esc(shortDate(u.paid))}` : ''}` : tr`Free, with ${S.data.ai.left ?? 0} of ${S.data.ai.of ?? 0} AI requests left this month`}</p><button class="btn quiet" data-plans>Compare plans</button>${u.paid ? (S.data.pay.portal ? tr`<a class="btn quiet" href="${esc(S.data.pay.portal)}">Manage or cancel subscription</a><p class="small soft">Opens Stripe. Use the email address you paid with.</p>` : tr`<p class="small soft">To cancel, use the link in your Stripe receipt or ask the administrator.</p>`) : ''}</section>
+    <section class="card list"><h2>People in this account</h2><p class="soft small">Everyone here sees and edits the same money, and shares one plan.</p>
+      ${S.data.people.map((p) => (u.owner && !p.me ? `<button class="tx row" data-person="${p.id}"><span class="grow clip">${esc(p.username)}</span><span class="soft" aria-hidden="true">›</span></button>` : `<div class="row line"><span class="grow clip">${esc(p.username)} ${p.me ? tr`(you)` : ''}</span><span class="soft small">${p.owner ? tr`Owner` : ''}</span></div>`)).join('')}
+      ${u.owner ? tr`<button class="btn quiet" id="addperson">Add person</button>` : tr`<p class="soft small">Only the owner can add or remove people.</p>`}</section>
+    <section class="card"><h2>Your plan</h2><p>${u.plan === 'plus' ? tr`✨ Plus${u.given ? (u.until ? tr` until ${esc(shortDate(u.until))}` : '') : u.paid ? tr`, paid until ${esc(shortDate(u.paid))}` : ''}` : tr`Free, with ${S.data.ai.left ?? 0} of ${S.data.ai.of ?? 0} AI requests left this month`}</p><button class="btn quiet" data-plans>Compare plans</button>${S.data.pay.subscribed && u.owner ? (S.data.pay.portal ? tr`<a class="btn quiet" href="${esc(S.data.pay.portal)}">Manage or cancel subscription</a><p class="small soft">Opens Stripe. Use the email address you paid with.</p>` : tr`<p class="small soft">To cancel, use the link in your Stripe receipt or ask the administrator.</p>`) : ''}</section>
     <section class="card"><h2>Account</h2><p class="soft">Signed in as ${esc(u.username)}</p>
       <button class="btn quiet" id="pw">Change password</button><button class="btn quiet" id="logout">Log out</button>
       <a class="link small" href="/privacy.html">Privacy</a>
-      <button class="btn danger" id="del">Delete account</button></section>`;
+      <button class="btn danger" id="del">${u.owner ? tr`Delete account` : tr`Remove my login`}</button></section>`;
 }
 
 const langButtons = () => [['en', 'English'], ['ru', 'Русский']].map(([id, label]) =>
   `<button data-lang="${id}" lang="${id}" aria-pressed="${id === LANG}">${label}</button>`).join('');
 
 /* ---------- users (admin) ---------- */
-function users() {
-  return tr`<h1>Users</h1><p class="soft">Everyone has their own private data. You manage their accounts, but you can’t see their money here.</p>
-    <button class="btn" id="adduser">Add user</button>
-    <section class="card list">${S.users.map((u) => u.admin
-      ? tr`<div class="row line"><span class="grow clip">${esc(u.username)}</span><span class="soft small">Admin</span></div>`
-      : tr`<button class="tx row" data-user="${u.id}"><span class="grow"><span class="clip" style="display:block">${esc(u.username)}</span><span class="small soft">${u.plan === 'plus' ? '✨ Plus · ' : ''}Joined ${esc(u.created)}</span></span><span class="soft small">Manage</span></button>`).join('') || tr`<p class="soft line">Loading…</p>`}</section>`;
-}
-const planLine = (u) => (u.admin ? tr`Admin, always Plus` : u.paid && !u.given ? tr`Plus, paid through Stripe until ${esc(shortDate(u.paid))}` : u.plan === 'plus' ? (u.until ? tr`Plus until ${esc(shortDate(u.until))}` : tr`Plus, no end date`) : u.until ? tr`Free, Plus ended ${esc(shortDate(u.until))}` : tr`Free`);
+const planLine = (a) => (a.admin ? tr`Admin, always Plus` : a.mode === 'free' ? tr`Free, set by hand` : a.given ? (a.until ? tr`Plus by hand until ${esc(shortDate(a.until))}` : tr`Plus by hand, no end date`)
+  : a.paid ? tr`Plus, paid until ${esc(shortDate(a.paid))}` : a.until ? tr`Free, Plus ended ${esc(shortDate(a.until))}` : tr`Free`);
 const shortDate = (d) => new Date(`${d}T12:00`).toLocaleDateString(LOCALE, { day: 'numeric', month: 'short', year: 'numeric' });
 /** Adds up AI use, for one account or all, for one month or all time. */
 const usageOf = (id, month) => S.usage.reduce((o, x) => ((id && x.id !== id) || (month && x.month !== month) ? o
@@ -551,23 +550,15 @@ const usageOf = (id, month) => S.usage.reduce((o, x) => ((id && x.id !== id) || 
 const count = (n) => new Intl.NumberFormat(LOCALE).format(n);
 /** Millionths of a US dollar. Single requests cost a fraction of a cent, so small sums get more digits. */
 const dollars = (micros) => new Intl.NumberFormat(LOCALE, { style: 'currency', currency: 'USD', currencyDisplay: 'narrowSymbol', maximumFractionDigits: micros && micros < 1e6 ? 4 : 2 }).format(micros / 1e6);
-function subs() {
-  const thisMonth = new Date().toISOString().slice(0, 7), all = usageOf(null, thisMonth), ever = usageOf();
-  const people = S.users.filter((u) => !u.admin), plus = people.filter((u) => u.plan === 'plus'), paying = plus.filter((u) => u.paid).length, soon = addMonths(today(), 0, 14);
-  const ending = plus.filter((u) => u.given && !u.paid && u.until && u.until <= soon).length;
-  const rank = (u) => (u.admin ? 3 : u.plan !== 'plus' ? 2 : u.until ? 0 : 1);
-  const list = [...S.users].sort((a, b) => rank(a) - rank(b) || (a.until ?? '').localeCompare(b.until ?? '') || a.username.localeCompare(b.username));
-  return tr`<h1>Subscriptions</h1><p class="soft">People who pay through Stripe get Plus by themselves. You can also give Plus by hand here.</p>
-    <section class="card"><div class="stats"><div><span class="soft small">Plus</span><b class="num">${plus.length}</b></div><div><span class="soft small">Free</span><b class="num">${people.length - plus.length}</b></div><div><span class="soft small">Ending in 14 days</span><b class="num">${ending}</b></div></div><p class="small soft">Paying through Stripe: ${paying}</p></section>
-    <section class="card"><h2>AI use, all accounts</h2>
-      <div class="stats"><div><span class="soft small">Requests</span><b class="num">${count(all.requests)}</b></div><div><span class="soft small">Tokens</span><b class="num">${count(all.tokens)}</b></div><div><span class="soft small">Cost</span><b class="num">${dollars(all.cost)}</b></div></div>
-      <p class="small soft">This month. Since counting began: ${count(ever.tokens)} tokens, ${dollars(ever.cost)}.</p>
-      <p class="small soft">Costs are estimates in US dollars from the provider’s price list. The provider’s bill is what counts.</p></section>
-    <section class="card list">${list.map((u) => {
-      const mine = usageOf(u.id, thisMonth);
-      const inner = `<span class="grow"><span class="clip" style="display:block">${esc(u.username)}</span><span class="small soft">${planLine(u)}</span><span class="small soft" style="display:block">${allowed(u) === null ? tr`AI requests this month: ${u.used}` : tr`AI requests this month: ${u.used} of ${allowed(u)}`}</span></span><span class="num small" style="text-align:right">${dollars(mine.cost)}<br><span class="soft">${tr`${count(mine.tokens)} tokens`}</span></span>`;
-      return `<button class="tx row" data-sub="${u.id}">${inner}<span class="soft" aria-hidden="true">›</span></button>`;
-    }).join('') || tr`<p class="soft line">Loading…</p>`}</section>`;
+function accounts() {
+  if (!S.accounts) return tr`<h1>Accounts and plans</h1><p class="soft">Loading…</p>`;
+  const others = S.accounts.filter((a) => !a.admin), plus = others.filter((a) => a.plan === 'plus'), paying = others.filter((a) => a.paid).length;
+  const rank = (a) => (a.admin ? 2 : a.plan === 'plus' ? 0 : 1);
+  const list = [...S.accounts].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+  return tr`<h1>Accounts and plans</h1><p class="soft">Each account has its own private data and one plan for all its people. You manage accounts here, but you can’t see their money.</p>
+    <section class="card"><div class="stats"><div><span class="soft small">Plus</span><b class="num">${plus.length}</b></div><div><span class="soft small">Paying</span><b class="num">${paying}</b></div><div><span class="soft small">Free</span><b class="num">${others.length - plus.length}</b></div></div></section>
+    <button class="btn" id="addaccount">Add account</button>
+    <section class="card list">${list.map((a) => `<button class="tx row" data-account="${a.id}"><span class="grow"><span class="clip" style="display:block">${esc(a.name)}</span><span class="small soft">${planLine(a)}</span><span class="small soft clip" style="display:block">${a.people.length > 1 ? tr`${a.people.length} people: ${esc(a.people.map((p) => p.username).join(', '))}` : esc(a.people[0]?.username ?? '')}</span></span><span class="soft" aria-hidden="true">›</span></button>`).join('')}</section>`;
 }
 /* ---------- AI use by tenant (admin) ---------- */
 const FEATURES = { chat: tr`💬 Chat`, advice: tr`✨ Advice`, analysis: tr`📊 Analyses`, sort: tr`🪄 Sorting`, scan: tr`📷 Bill scanner` };
@@ -587,15 +578,15 @@ function aiCharts(rows) {
 function tenants() {
   const month = new Date().toISOString().slice(0, 7), all = usageOf(null, month), loading = !S.ai;
   if (loading) return tr`<h1>AI use by tenant</h1><p class="soft">Loading…</p>`;
-  const list = S.users.map((u) => ({ u, x: usageOf(u.id, month) })).sort((a, b) => b.x.cost - a.x.cost || b.x.requests - a.x.requests || a.u.username.localeCompare(b.u.username));
+  const list = S.accounts.map((u) => ({ u, x: usageOf(u.id, month) })).sort((a, b) => b.x.cost - a.x.cost || b.x.requests - a.x.requests || a.u.name.localeCompare(b.u.name));
   const widest = Math.max(1, ...list.map(({ x }) => x.cost)), active = list.filter(({ x }) => x.requests).length;
   const state = (u, x) => (u.blocked ? tr`AI off` : u.cap !== null && x.cost >= u.cap ? tr`Cost limit reached` : allowed(u) !== null && u.used >= allowed(u) ? tr`Requests used up` : '');
-  return tr`<h1>AI use by tenant</h1><p class="soft">Every user is a separate tenant. You see how much AI they use, never what they ask.</p>
+  return tr`<h1>AI use by tenant</h1><p class="soft">Every account is a separate tenant. You see how much AI they use, never what they ask.</p>
     <section class="card"><h2>This month</h2><div class="stats"><div><span class="soft small">Cost</span><b class="num">${dollars(all.cost)}</b></div><div><span class="soft small">Tokens</span><b class="num">${count(all.tokens)}</b></div><div><span class="soft small">Active tenants</span><b class="num">${tr`${active} of ${list.length}`}</b></div></div>
       ${S.ai.cap === null ? tr`<p class="small soft">No cost limit for all tenants together.</p>` : tr`<div><span class="track" style="display:block"><i class="k-expense" style="width:${Math.min(100, all.cost / Math.max(1, S.ai.cap) * 100)}%"></i></span><p class="small ${all.cost >= S.ai.cap ? 'error' : 'soft'}">${dollars(all.cost)} of the ${dollars(S.ai.cap)} limit for all tenants.</p></div>`}
       <button class="btn quiet" data-aicap>Set limit for all tenants</button></section>
     <section class="card"><h2>Last 30 days</h2>${aiCharts(S.ai.days)}</section>
-    <section class="card list"><h2>Tenants</h2>${list.map(({ u, x }) => `<button class="tx row" data-tenant="${u.id}"><span class="grow"><span class="row"><span class="grow clip">${esc(u.username)}</span><b class="num">${dollars(x.cost)}</b></span>
+    <section class="card list"><h2>Tenants</h2>${list.map(({ u, x }) => `<button class="tx row" data-tenant="${u.id}"><span class="grow"><span class="row"><span class="grow clip">${esc(u.name)}</span><b class="num">${dollars(x.cost)}</b></span>
       <span class="track" style="display:block;margin:6px 0"><i class="k-expense" style="width:${x.cost / widest * 100}%;${x.cost ? '' : 'min-width:0'}"></i></span>
       <span class="small soft">${tr`${count(x.requests)} requests, ${count(x.tokens)} tokens`}</span>${state(u, x) ? ` <span class="small error">· ${state(u, x)}</span>` : ''}</span><span class="soft" aria-hidden="true">›</span></button>`).join('')}</section>
     <p class="small soft">Costs are estimates in US dollars from the provider’s price list. The provider’s bill is what counts.</p>`;
@@ -611,11 +602,11 @@ const capField = (value) => tr`<label class="field">Cost limit per month, US dol
 function allCapSheet() {
   openSheet(tr`<form>${head(tr`Limit for all tenants`)}<p class="soft">When all tenants together reach this cost, AI stops for everyone until next month, you included. The last request may go slightly over.</p>
     ${capField(S.ai.cap)}<p class="error" role="alert"></p><button class="btn" type="submit">Save</button></form>`);
-  onSubmit($('form', sheet), async (f) => { await api('PUT', 'ai-limits', { everyone: true, cap: capOf(f.cap) }); sheet.close(); await loadUsers(); toast(tr`Saved`); });
+  onSubmit($('form', sheet), async (f) => { await api('PUT', 'ai-limits', { everyone: true, cap: capOf(f.cap) }); sheet.close(); await loadAccounts(); toast(tr`Saved`); });
 }
 function tenantSheet(u) {
   const month = new Date().toISOString().slice(0, 7), x = usageOf(u.id, month), plus = u.admin || u.plan === 'plus';
-  openSheet(tr`<form>${head(u.username)}<p class="soft">${planLine(u)}</p>
+  openSheet(tr`<form>${head(u.name)}<p class="soft">${planLine(u)}</p>
     <div class="stats"><div><span class="soft small">Cost</span><b class="num">${dollars(x.cost)}</b></div><div><span class="soft small">Requests</span><b class="num">${count(x.requests)}</b></div><div><span class="soft small">Per request</span><b class="num">${dollars(x.requests ? x.cost / x.requests : 0)}</b></div></div>
     ${u.admin ? tr`<p class="small soft">Admin accounts have no limits of their own. The limit for all tenants still applies.</p>` : tr`<section class="usage"><h3>Limits</h3>
       <label class="check"><input type="checkbox" name="on" ${u.blocked ? '' : 'checked'}>AI is allowed for this tenant</label>
@@ -627,18 +618,18 @@ function tenantSheet(u) {
     ${aiCharts(S.ai.days.filter((d) => d.id === u.id))}${usageTable(u)}</form>`);
   sheet.scrollTop = 0;
   if (u.admin) return;
-  const done = async (text) => { sheet.close(); await loadUsers(); toast(text); };
+  const done = async (text) => { sheet.close(); await loadAccounts(); toast(text); };
   onSubmit($('form', sheet), async (f) => {
     const n = String(f.allowance).trim();
     await api('PUT', 'ai-limits', { id: u.id, blocked: !f.on, allowance: n === '' ? null : Number(n), cap: capOf(f.cap) });
-    await done(tr`Limits saved for ${u.username}`);
+    await done(tr`Limits saved for ${u.name}`);
   });
   const again = $('#restart', sheet);
-  if (again) again.onclick = () => attempt(async () => { await api('PUT', 'ai-limits', { id: u.id, restart: true }); await done(tr`Requests start again for ${u.username}`); });
-  $('#tosub', sheet).onclick = () => subSheet(u);
+  if (again) again.onclick = () => attempt(async () => { await api('PUT', 'ai-limits', { id: u.id, restart: true }); await done(tr`Requests start again for ${u.name}`); });
+  $('#tosub', sheet).onclick = () => accountSheet(u);
 }
 /* ---------- Stripe (admin) ---------- */
-const HOOK = location.origin + '/api/stripe', PAID_PAGE = location.origin + '/?paid', EVENTS = ['checkout.session.completed', 'invoice.paid', 'customer.subscription.deleted'].join('<br>'), SECRET_NAME = 'STRIPE_WEBHOOK_SECRET';
+const HOOK = location.origin + '/api/stripe', PAID_PAGE = location.origin + '/?paid', EVENTS = ['checkout.session.completed', 'invoice.paid', 'customer.subscription.deleted'].join('<br>'), SECRET_NAME = 'STRIPE_WEBHOOK_SECRET', KEY_NAME = 'STRIPE_SECRET_KEY';
 async function loadStripe() { S.stripe = await api('GET', 'pay-pages'); if (S.tab === 'payments') render(); }
 function payments() {
   const p = S.stripe;
@@ -647,7 +638,7 @@ function payments() {
   const field = (name, label, hint) => `<label class="field">${label}<input type="url" name="${name}" autocomplete="off" placeholder="${hint}" value="${esc(p[name] ?? '')}"></label>`;
   return tr`<h1>Stripe payments</h1>
     <section class="card"><h2>${pages && p.hook ? tr`Plus is on sale` : tr`Not on sale yet`}</h2>
-      <ul class="plain">${line(pages, tr`Payment page added`)}${line(p.hook, tr`Stripe can report payments`)}${line(p.portal, tr`Page where customers cancel`)}</ul>
+      <ul class="plain">${line(pages, tr`Payment page added`)}${line(p.hook, tr`Stripe can report payments`)}${line(p.portal, tr`Page where customers cancel`)}${line(p.refunds, tr`Refunds from this app (optional)`)}</ul>
       <p class="small soft">The buy buttons appear when the first two are done, so nobody pays without getting Plus.</p>
       ${/\/test_/.test(`${p.month} ${p.year}`) ? tr`<p class="error">These are test links. No real money is taken.</p>` : ''}</section>
     <section class="card"><h2>1. Payment pages</h2><p class="soft">In Stripe, make a Plus product with a monthly and a yearly recurring price, then a payment link for each. The app shows €3.99 a month and €29 a year, so use the same prices.</p>
@@ -657,7 +648,8 @@ function payments() {
     <section class="card"><h2>2. Let Stripe report payments</h2><p class="soft">In Stripe, add a webhook with this address:</p>
       <code class="copy">${esc(HOOK)}</code><button class="btn quiet" id="copyhook">Copy address</button>
       <p class="soft">Choose these three events:</p><code class="copy">${EVENTS}</code>
-      <p class="soft">Stripe then shows a signing secret. Save it in Vercel under this name and publish the app again. Never paste it here.</p><code class="copy">${SECRET_NAME}</code></section>`;
+      <p class="soft">Stripe then shows a signing secret. Save it in Vercel under this name and publish the app again. Never paste it here.</p><code class="copy">${SECRET_NAME}</code></section>
+    <section class="card"><h2>3. Refunds from this app (optional)</h2><p class="soft">To refund a payment and cancel a subscription from here, make a restricted key in Stripe that may only write refunds and subscriptions and read invoices. Save it in Vercel under this name and publish the app again. Never paste it here.</p><code class="copy">${KEY_NAME}</code></section>`;
 }
 /** Same day n months on, or the last day of a shorter month; plus some days. */
 function addMonths(date, n, days = 0) {
@@ -670,53 +662,94 @@ function usageTable(u) {
   return tr`<section class="usage"><h3>AI use</h3>${months.length ? tr`<div class="scroll"><table><thead><tr><th scope="col">Month</th><th scope="col">Requests</th><th scope="col">Tokens in</th><th scope="col">Tokens out</th><th scope="col">Cost</th></tr></thead><tbody>
     ${[...months.map((x) => [esc(monthName(x.month, { month: 'short', year: 'numeric' })), x]), ...(months.length > 1 ? [[tr`Total`, total]] : [])].map(([name, x]) => `<tr><td>${name}</td><td class="num">${count(x.requests)}</td><td class="num">${count(x.input)}</td><td class="num">${count(x.output)}</td><td class="num">${dollars(x.cost)}</td></tr>`).join('')}</tbody></table></div>` : tr`<p class="small soft">No AI use counted yet.</p>`}</section>`;
 }
-function subSheet(u) {
-  const use = usageTable(u);
-  if (u.admin) { openSheet(tr`<div class="advice">${head(u.username)}<p class="soft">${planLine(u)}</p>${use}</div>`); return; }
-  const active = u.given;
-  openSheet(tr`<form>${head(u.username)}<p class="soft">${planLine(u)}${active && u.since ? tr`, since ${esc(shortDate(u.since))}` : ''}</p>
-    ${u.paid ? tr`<p class="small soft">Paid through Stripe until ${esc(shortDate(u.paid))}. To end that or give money back, use your Stripe dashboard. Below you can only change what you give by hand.</p>` : ''}
-    <label class="field">Current plan<select name="plan"><option value="free" ${active ? '' : 'selected'}>Free</option><option value="plus" ${active ? 'selected' : ''}>✨ Plus</option></select></label>
-    <div id="untilbox"><label class="field">Last day of Plus (optional)<input type="date" name="until" min="${today()}" value="${active ? u.until ?? '' : ''}"></label>
-      <div class="chips"><button type="button" data-more="1">+1 month</button><button type="button" data-more="12">+1 year</button><button type="button" data-more="0">No end date</button></div>
-      <p class="small soft">After that day the account goes back to Free by itself. Nothing is deleted.</p></div>
-    ${use}
-    <p class="error" role="alert"></p><button class="btn" type="submit">Save</button></form>`);
-  const form = $('form', sheet), box = $('#untilbox', form), plan = $('[name=plan]', form), until = $('[name=until]', form);
-  const show = () => { box.hidden = plan.value !== 'plus'; };
+const passwordField = (label, user = '') => `<label class="field">${label}<input name="password" required minlength="8" maxlength="200" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" data-strength="${esc(user)}"><span class="strength" aria-live="polite"></span></label>`;
+const nameField = tr`<label class="field">Username<input name="username" required autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"></label>`;
+const ownPassword = tr`<label class="field">Your own password<input type="password" name="password" required autocomplete="current-password"></label>`;
+async function loadAccounts() { [S.accounts, S.usage, S.ai, S.stripe] = await Promise.all([api('GET', 'accounts'), api('GET', 'usage'), api('GET', 'ai-daily'), api('GET', 'pay-pages')]); if (['accounts', 'tenants'].includes(S.tab)) render(); }
+/** Reloads the list and returns to the account, which may have changed. */
+async function backTo(id, message) { await loadAccounts(); const a = S.accounts.find((x) => x.id === id); if (a) accountSheet(a); else sheet.close(); toast(message); }
+function accountSheet(a) {
+  const last = a.last;
+  if (a.admin) { openSheet(tr`<div class="advice">${head(a.name)}<p class="soft">${planLine(a)}</p><p class="soft">This is an admin’s account. Manage its people on the More page.</p>${usageTable(a)}</div>`); return; }
+  openSheet(tr`<div class="advice">${head(a.name)}<p class="soft">${planLine(a)}</p>
+    <form id="planform"><h3>Plan</h3><label class="field">Plan for everyone in this account<select name="plan"><option value="auto" ${a.mode === 'auto' ? 'selected' : ''}>Automatic: Plus while they pay</option><option value="plus" ${a.mode === 'plus' ? 'selected' : ''}>✨ Plus, set by hand</option><option value="free" ${a.mode === 'free' ? 'selected' : ''}>Free, set by hand</option></select></label>
+      <div id="untilbox"><label class="field">Last day of Plus (optional)<input type="date" name="until" min="${today()}" value="${a.given ? a.until ?? '' : ''}"></label>
+        <div class="chips"><button type="button" data-more="1">+1 month</button><button type="button" data-more="12">+1 year</button><button type="button" data-more="0">No end date</button></div></div>
+      <p class="small soft" id="planhint"></p>${a.subscribed ? tr`<p class="small error" id="stillpays">Their Stripe subscription keeps charging them. To stop it, take back the last payment below or cancel it in Stripe. A new payment switches Plus on again.</p>` : ''}
+      <p class="error" role="alert"></p><button class="btn" type="submit">Save plan</button></form>
+    <section class="usage"><h3>Last payment</h3>${last ? tr`<p>${money(last.amount, last.currency)} on ${esc(shortDate(last.date))}<br><span class="small soft">Pays for Plus until ${esc(shortDate(last.until))}</span></p><button class="btn quiet" type="button" id="revert">Take back this payment</button>` : tr`<p class="small soft">No Stripe payments yet.</p>`}</section>
+    <section class="usage"><h3>People</h3>${a.people.map((p) => `<button class="tx row" type="button" data-p="${p.id}"><span class="grow clip">${esc(p.username)}</span><span class="soft small">${p.owner ? tr`Owner` : ''}</span><span class="soft" aria-hidden="true">›</span></button>`).join('')}<button class="btn quiet" type="button" id="addp">Add person</button></section>
+    <section class="usage"><h3>Account</h3><button class="btn quiet" type="button" id="toai">🤖 AI use and limits</button><button class="btn quiet" type="button" id="rename">Rename</button><button class="btn danger" type="button" id="rm">Delete account</button></section></div>`);
+  sheet.scrollTop = 0;
+  const form = $('#planform', sheet), plan = $('[name=plan]', form), until = $('[name=until]', form);
+  const show = () => {
+    $('#untilbox', form).hidden = plan.value !== 'plus';
+    if ($('#stillpays', form)) $('#stillpays', form).hidden = plan.value !== 'free';
+    $('#planhint', form).textContent = { auto: tr`Plus starts with a payment and ends when they stop paying.`, plus: tr`Plus without payment. After the last day it follows payments again. Nothing is deleted.`, free: tr`Free now, even if they paid. Nothing is deleted.` }[plan.value];
+  };
   plan.onchange = show; show();
   form.querySelectorAll('[data-more]').forEach((b) => { b.onclick = () => { const n = +b.dataset.more; until.value = n ? addMonths(until.value > today() ? until.value : today(), n) : ''; }; });
-  onSubmit(form, async () => {
-    await api('PUT', 'users', { id: u.id, plan: plan.value, until: plan.value === 'plus' ? until.value || null : null });
-    sheet.close(); await loadUsers(); toast(tr`Plan changed for ${u.username}`);
+  onSubmit(form, async () => { await api('PUT', 'accounts', { id: a.id, plan: plan.value, until: plan.value === 'plus' ? until.value || null : null }); await backTo(a.id, tr`Plan changed for ${a.name}`); });
+  if (last) $('#revert', sheet).onclick = () => revertSheet(a);
+  sheet.querySelectorAll('[data-p]').forEach((b) => { b.onclick = () => personSheet(a.people.find((p) => p.id === b.dataset.p), a); });
+  $('#addp', sheet).onclick = () => addPersonSheet(a);
+  $('#toai', sheet).onclick = () => tenantSheet(a);
+  $('#rename', sheet).onclick = () => {
+    openSheet(tr`<form>${head(tr`Rename`)}<label class="field">Account name<input name="name" required maxlength="60" value="${esc(a.name)}"></label><p class="error" role="alert"></p><button class="btn" type="submit">Save</button></form>`);
+    onSubmit($('form', sheet), async (f) => { await api('PUT', 'accounts', { id: a.id, name: f.name }); await backTo(a.id, tr`Saved`); });
+  };
+  $('#rm', sheet).onclick = () => {
+    openSheet(tr`<form>${head(tr`Delete ${a.name}?`)}<p>This permanently deletes the account, the logins of everyone in it and all their payments, categories and goals. It can’t be undone.</p>${a.subscribed ? tr`<p class="error">They pay through Stripe. Cancel their subscription first, or they keep being charged.</p>` : ''}
+      ${ownPassword}<p class="error" role="alert"></p><button class="btn" type="submit">Delete account</button></form>`);
+    onSubmit($('form', sheet), async (f) => { await api('DELETE', 'accounts', { id: a.id, password: f.password }); sheet.close(); await loadAccounts(); toast(tr`${a.name} deleted`); });
+  };
+}
+function revertSheet(a) {
+  const p = a.last, can = S.stripe?.refunds, sum = money(p.amount, p.currency);
+  openSheet(tr`<form>${head(tr`Take back this payment`)}<p>${esc(a.name)} paid ${sum} on ${esc(shortDate(p.date))}. It will no longer count, so Plus ends unless an earlier payment or your own setting still covers today.</p>
+    ${can ? tr`<label class="check"><input type="checkbox" name="refund" checked>Refund ${sum} through Stripe</label><label class="check"><input type="checkbox" name="stop" ${p.ended ? '' : 'checked'}>Cancel the subscription, so they aren’t charged again</label><p class="small soft">A refund can’t be undone.</p>`
+      : tr`<p class="error">This does not return the money or stop future charges: refunds aren’t connected yet. Do both in your Stripe dashboard. The Stripe payments page explains how to connect them.</p>`}
+    ${ownPassword}<p class="error" role="alert"></p><button class="btn" type="submit">Take back payment</button></form>`);
+  onSubmit($('form', sheet), async (f) => {
+    const out = await api('POST', 'revert', { id: a.id, payment: p.id, refund: !!f.refund, stop: !!f.stop, password: f.password });
+    await backTo(a.id, out.refunded ? tr`${sum} refunded` : tr`Payment taken back`);
+    if (out.problem) alert(tr`The payment was taken back, but the subscription could not be cancelled. Cancel it in Stripe. Stripe says: ${out.problem}`);
   });
 }
-async function loadUsers() { [S.users, S.usage, S.ai] = await Promise.all([api('GET', 'users'), api('GET', 'usage'), api('GET', 'ai-daily')]); if (['users', 'subs', 'tenants'].includes(S.tab)) render(); }
-// Shown as plain text on purpose: the admin has to read it out or copy it to someone.
-const passwordField = (label, user = '') => `<label class="field">${label}<input name="password" required minlength="8" maxlength="200" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" data-strength="${esc(user)}"><span class="strength" aria-live="polite"></span></label>`;
-function addUserSheet() {
-  openSheet(tr`<form>${head(tr`Add user`)}
-    <label class="field">Username<input name="username" required autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
+function addAccountSheet() {
+  openSheet(tr`<form>${head(tr`Add account`)}
+    <label class="field">Account name, for example a family or company<input name="name" maxlength="60" autocomplete="off"></label>${nameField}
     ${passwordField(tr`Password (at least 8 characters)`)}
     <label class="field">Main currency<select name="currency">${CURRENCIES.map((c) => `<option ${c === S.data.user.currency ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
-    <p class="small soft">Give them the username and password. They can change the password under More.</p>
-    <p class="error" role="alert"></p><button class="btn" type="submit">Add user</button></form>`);
-  $('[name=username]', sheet).focus();
-  onSubmit($('form', sheet), async (f) => { await api('POST', 'users', f); sheet.close(); await loadUsers(); toast(tr`${f.username.trim().toLowerCase()} added`); });
+    <p class="small soft">This person becomes the owner and can add others. Give them the username and password.</p>
+    <p class="error" role="alert"></p><button class="btn" type="submit">Add account</button></form>`);
+  onSubmit($('form', sheet), async (f) => { await api('POST', 'accounts', f); sheet.close(); await loadAccounts(); toast(tr`${f.name.trim() || f.username.trim().toLowerCase()} added`); });
 }
-function userSheet(u) {
-  openSheet(tr`<form>${head(u.username)}${passwordField(tr`New password (at least 8 characters)`, u.username)}
+/** Used by an admin (with an account) and by an account's owner (without). */
+function addPersonSheet(a) {
+  openSheet(tr`<form>${head(tr`Add person`)}<p class="soft">They will see and edit all the money in ${esc(a ? a.name : tr`this account`)}.</p>${nameField}${passwordField(tr`Password (at least 8 characters)`)}
+    <p class="small soft">Give them the username and password. They can change the password under More.</p>
+    <p class="error" role="alert"></p><button class="btn" type="submit">Add person</button></form>`);
+  $('[name=username]', sheet).focus();
+  onSubmit($('form', sheet), async (f) => {
+    const done = tr`${f.username.trim().toLowerCase()} added`;
+    if (a) { await api('POST', 'users', { ...f, account: a.id }); await backTo(a.id, done); }
+    else { await api('POST', 'people', f); sheet.close(); await refresh(); toast(done); }
+  });
+}
+function personSheet(p, a) {
+  const route = a ? 'users' : 'people', done = async (message) => { if (a) await backTo(a.id, message); else { sheet.close(); await refresh(); toast(message); } };
+  openSheet(tr`<form>${head(p.username)}${passwordField(tr`New password (at least 8 characters)`, p.username)}
     <p class="small soft">This logs them out everywhere. Give them the new password yourself.</p>
     <p class="error" role="alert"></p><button class="btn" type="submit">Change password</button>
-    <button class="btn quiet" type="button" id="plan">Subscription</button>
-    <button class="btn danger" type="button" id="rm">Remove user</button></form>`);
-  $('#plan', sheet).onclick = () => subSheet(u);
-  onSubmit($('form', sheet), async (f) => { await api('PUT', 'users', { id: u.id, password: f.password }); sheet.close(); toast(tr`Password changed for ${u.username}`); });
-  $('#rm', sheet).onclick = () => {
-    openSheet(tr`<form>${head(tr`Remove ${u.username}?`)}<p>This permanently deletes their account and all their payments, categories and goals. It can’t be undone.</p>${u.paid ? tr`<p class="error">They pay through Stripe. Cancel their subscription in your Stripe dashboard first, or they keep being charged.</p>` : ''}
-      <label class="field">Your own password<input type="password" name="password" required autocomplete="current-password"></label>
-      <p class="error" role="alert"></p><button class="btn" type="submit">Remove user</button></form>`);
-    onSubmit($('form', sheet), async (f) => { await api('DELETE', 'users', { id: u.id, password: f.password }); sheet.close(); await loadUsers(); toast(tr`${u.username} removed`); });
+    ${a && !p.owner ? tr`<button class="btn quiet" type="button" id="own">Make owner</button>` : ''}
+    ${p.owner ? tr`<p class="small soft">The owner can’t be removed. Make someone else the owner first, or delete the account.</p>` : tr`<button class="btn danger" type="button" id="rm">Remove person</button>`}</form>`);
+  onSubmit($('form', sheet), async (f) => { await api('PUT', route, { id: p.id, password: f.password }); await done(tr`Password changed for ${p.username}`); });
+  if ($('#own', sheet)) $('#own', sheet).onclick = () => attempt(async () => { await api('PUT', 'users', { id: p.id, owner: true }); await done(tr`${p.username} is now the owner`); });
+  if ($('#rm', sheet)) $('#rm', sheet).onclick = () => {
+    openSheet(tr`<form>${head(tr`Remove ${p.username}?`)}<p>They can no longer log in. The account keeps all its data.</p>${ownPassword}
+      <p class="error" role="alert"></p><button class="btn" type="submit">Remove person</button></form>`);
+    onSubmit($('form', sheet), async (f) => { await api('DELETE', route, { id: p.id, password: f.password }); await done(tr`${p.username} removed`); });
   };
 }
 
@@ -904,12 +937,12 @@ function catSheet(c, kind = c.kind) {
 }
 
 function passwordSheet(del) {
-  openSheet(tr`<form>${head(del ? tr`Delete account` : tr`Change password`)}
-    ${del ? tr`<p>This permanently deletes your account and everything in it. It can’t be undone. Download your data first if you want a copy.</p>${S.data.user.paid ? tr`<p class="error">Cancel your Plus subscription first. Deleting the account does not stop Stripe’s charges.</p>` : ''}` : ''}
+  openSheet(tr`<form>${head(del ? (S.data.user.owner ? tr`Delete account` : tr`Remove my login`) : tr`Change password`)}
+    ${del && !S.data.user.owner ? tr`<p>This removes only your login. The account and its data stay with the owner.</p>` : del ? tr`<p>This permanently deletes your account, everything in it and the logins of everyone who shares it. It can’t be undone. Download your data first if you want a copy.</p>${S.data.pay.subscribed ? tr`<p class="error">Cancel your Plus subscription first. Deleting the account does not stop Stripe’s charges.</p>` : ''}` : ''}
     <input type="hidden" name="username" value="${esc(S.data.user.username)}" autocomplete="username">
     <label class="field">Current password<input type="password" name="current" required autocomplete="current-password"></label>
     ${del ? '' : tr`<label class="field">New password (at least 8 characters)<input type="password" name="next" required minlength="8" autocomplete="new-password" data-strength="${esc(S.data.user.username)}"><span class="strength" aria-live="polite"></span></label>`}
-    <p class="error" role="alert"></p><button class="btn" type="submit">${del ? tr`Delete everything` : tr`Change password`}</button></form>`);
+    <p class="error" role="alert"></p><button class="btn" type="submit">${del ? (S.data.user.owner ? tr`Delete everything` : tr`Remove my login`) : tr`Change password`}</button></form>`);
   onSubmit($('form', sheet), async (f) => {
     if (del) { await api('DELETE', 'account', { password: f.current }); S.data = null; S.auth = 'signup'; sheet.close(); render(); toast(tr`Account deleted`); }
     else { await api('PUT', 'password', f); sheet.close(); toast(tr`Password changed. Other devices were logged out.`); }
@@ -934,7 +967,7 @@ function renderLanding() {
   onSubmit($('form', app), async (f) => {
     await api('POST', S.auth, f);
     localStorage.setItem('known', '1');
-    Object.assign(S, { tab: 'overview', month: today().slice(0, 7), filter: null, review: null, users: [], usage: [], ai: null, stripe: null, chat: [], analyses: {} });
+    Object.assign(S, { tab: 'overview', month: today().slice(0, 7), filter: null, review: null, accounts: null, usage: [], ai: null, stripe: null, chat: [], analyses: {} });
     await refresh();
   });
 }
@@ -954,7 +987,7 @@ app.addEventListener('click', (e) => {
   if (!b || !S.data) return;
   const d = b.dataset;
   if ('add' in d) txSheet(null, S.tab === 'activity' && S.filter && catOf(S.filter) ? { kind: catOf(S.filter).kind, category_id: S.filter } : {});
-  else if (d.tab) { S.tab = d.tab; S.filter = null; render(); scrollTo(0, 0); if (['users', 'subs', 'tenants'].includes(d.tab)) attempt(loadUsers); if (d.tab === 'payments') attempt(loadStripe); }
+  else if (d.tab) { S.tab = d.tab; S.filter = null; render(); scrollTo(0, 0); if (['accounts', 'tenants'].includes(d.tab)) attempt(loadAccounts); if (d.tab === 'payments') attempt(loadStripe); }
   else if (d.month) attempt(() => setMonth(shift(S.month, +d.month)));
   else if (d.goto) attempt(() => setMonth(d.goto));
   else if (d.cur) { S.cur = d.cur; render(); }
@@ -987,9 +1020,9 @@ app.addEventListener('click', (e) => {
     attempt(() => setLimit(S.check.habits[+d.limit]));
   }
   else if ('aicap' in d) allCapSheet();
-  else if (d.tenant) tenantSheet(S.users.find((u) => u.id === d.tenant));
-  else if (d.sub) subSheet(S.users.find((u) => u.id === d.sub));
-  else if (d.user) userSheet(S.users.find((u) => u.id === d.user));
+  else if (d.tenant) tenantSheet(S.accounts.find((a) => a.id === d.tenant));
+  else if (d.account) accountSheet(S.accounts.find((a) => a.id === d.account));
+  else if (d.person) personSheet(S.data.people.find((p) => p.id === d.person));
   else if (d.save) txSheet(null, { kind: 'saving', category_id: d.save });
   else if (d.cat) catSheet(catOf(d.cat));
   else if (d.newcat) catSheet(null, d.newcat);
@@ -1015,7 +1048,7 @@ const wire = {
     $('#copyhook').onclick = () => attempt(async () => { await navigator.clipboard.writeText(HOOK); toast(tr`Copied`); });
   },
   chat: wireChat,
-  users() { $('#adduser').onclick = addUserSheet; },
+  accounts() { if (S.accounts) $('#addaccount').onclick = addAccountSheet; },
   importer() {
     const file = $('#file');
     if (file) {
@@ -1033,6 +1066,7 @@ const wire = {
   more() {
     $('#currency').onchange = (e) => attempt(async () => { await api('PUT', 'settings', { currency: e.target.value }); S.cur = e.target.value; await refresh(); toast(tr`Saved`); });
     $('#pw').onclick = () => passwordSheet(false);
+    if ($('#addperson')) $('#addperson').onclick = () => addPersonSheet(null);
     $('#del').onclick = () => passwordSheet(true);
     $('#logout').onclick = () => attempt(async () => { await api('POST', 'logout', {}); S.data = null; S.auth = 'login'; render(); });
     $('#export').onclick = () => attempt(async () => {

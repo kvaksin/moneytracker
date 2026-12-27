@@ -20,6 +20,8 @@ const sample = (p) => p.image ? { tokens: 0, text: '{"total":18.4,"currency":"EU
 const handle = createApp(q, {
   secure: false,
   stripe: true,
+  // Pretends to refund, so the screens can be tried without Stripe.
+  refunds: { refund: async () => 're_local', cancel: async () => {} },
   // Canned reply: local development never spends tokens.
   ai: async (p) => ({ input: 900, output: 250, cost: 285, ...sample(p) }),
 });
