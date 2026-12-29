@@ -257,6 +257,9 @@ alter table bills add column if not exists every int not null default 1;
 alter table bills drop constraint if exists bills_every_check;
 alter table bills add constraint bills_every_check check (every in (0, 1, 2, 3, 6, 12));
 
+-- The user's own date and amount for the next salary: { merchant, currency, amount, date, since }. Null means the app's estimate.
+alter table accounts add column if not exists payday jsonb;
+
 -- Bills the AI expects: [{ merchant, every, why }]. Dates and amounts are worked out from the payments.
 create table if not exists bill_guesses (
   account_id uuid primary key references accounts(id) on delete cascade,

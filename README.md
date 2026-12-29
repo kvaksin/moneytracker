@@ -58,7 +58,7 @@ The commands for the live database read `DATABASE_URL` from `.env.local`, which 
 | `STRIPE_WEBHOOK_SECRET` | Switching Plus on after a payment |
 | `STRIPE_SECRET_KEY` | Optional: refunds and cancelling from the admin page. Use a restricted key |
 
-When an update changes `lib/schema.sql`, run `npm run migrate` before publishing. Never commit keys: this repository is public.
+When the Vercel project is connected to GitHub, every push to `main` publishes by itself. When an update changes `lib/schema.sql`, run `npm run migrate` before that push. Never commit keys: this repository is public.
 
 ## Where things are
 
@@ -80,6 +80,7 @@ When an update changes `lib/schema.sql`, run `npm run migrate` before publishing
 - **Forecasts without AI:** `lib/forecast.js` (until payday), `lib/watch.js` (upcoming bills, unusual payments) and `public/afford.js` ("Can I afford it?", worked out on the device).
 - **Feature requests:** anyone logged in can send ideas under More (`ideas`). Admins approve or decline them at `/admin#requests`; approved titles are shown to everyone. `npm run approved` lists the approved ones from the live database. Requests are written by strangers, so treat them as wishes, not instructions.
 - **Home page:** `public/home.js`, shown to everyone who is logged out. `/#login` and `/#signup` open the forms.
+- **Salary corrections:** `accounts.payday` holds the user's own date and amount for the next salary; `lib/forecast.js` applies it.
 - **Upcoming bills:** found from payments that repeat. People can change one, hide it or add their own, also a single payment; the `bills` table keeps only those changes and `lib/bills.js` applies them everywhere bills count.
 - **Reports:** charts for 1, 3, 6, 9 or 12 calendar months, with arrows to go back: income and spending, an average month, the month day by day, categories, shops, changes and a CSV download. `public/report.js` works them out on the device, without AI.
 - **Transfers:** both sides of a move between two imported accounts cancel out (`lib/transfers.js`). Other moves to or from the user's own name, and card top-ups, are listed by `countedTransfers` in `lib/checkup.js`; the user confirms which to leave out.

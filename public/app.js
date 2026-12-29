@@ -117,13 +117,13 @@ function whereItWent(out) {
   }).join('')}</div></section>`;
 }
 function forecast() {
-  const f = S.check.forecast, cur = S.data.user.currency, pick = tr`<button class="btn quiet" data-salary>Choose salary incomes</button>`;
+  const f = S.check.forecast, cur = S.data.user.currency, pick = `${f ? tr`<button class="btn quiet" data-payday>Correct salary date or amount</button>` : ''}${tr`<button class="btn quiet" data-salary>Choose salary incomes</button>`}`;
   if (S.cur !== cur || S.month !== today().slice(0, 7)) return '';
   if (!f) return tr`<section class="card"><h2>Until your next salary</h2><p class="small soft">A forecast appears here once your salary is known. It is recognised after two months, or you can choose it now.</p>${pick}</section>`;
   const whole = (c) => money(Math.round(c / 100) * 100, cur).replace(/[.,]00(?!\d)/, '');
-  if (f.late) return tr`<section class="card"><h2>Until your next salary</h2><p>About ${whole(f.amount)} was expected on ${esc(dayName(f.date))}.</p><p class="small soft">It is not recorded yet. Import a new Revolut statement to update the forecast.</p>${pick}</section>`;
+  if (f.late) return tr`<section class="card"><h2>Until your next salary</h2><p>About ${whole(f.amount)} was expected on ${esc(dayName(f.date))}.</p><p class="small soft">It is not recorded yet. Import a new Revolut statement to update the forecast, or correct the date.</p>${pick}</section>`;
   const row = (label, n) => `<div class="row line"><span class="grow">${label}</span><b class="num">${n}</b></div>`;
-  return tr`<section class="card"><div><h2>Until your next salary</h2><p class="small soft">Expected ${esc(dayName(f.date))}, about ${whole(f.amount)}</p></div>
+  return tr`<section class="card"><div><h2>Until your next salary</h2><p class="small soft">Expected ${esc(dayName(f.date))}, about ${whole(f.amount)}</p>${f.edited ? tr`<p class="small soft">Date and amount set by you</p>` : ''}</div>
     <div><p class="soft">${f.free < 0 ? tr`Likely to be short by` : tr`Free to spend`}</p><p class="left-over num ${f.free < 0 ? 'error' : ''}">${whole(Math.abs(f.free))}</p></div>
     <p>${f.free < 0 ? tr`Keep to ${whole(f.canSpend)} a day to avoid it. You usually spend ${whole(f.perDay)}.` : tr`After your bills and usual spending of ${whole(f.perDay)} a day.`}</p>
     <details><summary>How this is worked out</summary><div>${row(tr`Left from the last salary`, whole(f.now))}${f.extra.map((b) => row(esc(`${spell(b.merchant)}, ${dayName(b.date)}`), `+${whole(b.amount)}`)).join('')}${f.bills.map((b) => row(esc(`${spell(b.merchant)}, ${dayName(b.date)}`), `−${whole(b.amount)}`)).join('')}
@@ -264,6 +264,19 @@ async function oddSheet(id) {
   const x = S.check.unusual.find((u) => u.id === id);
   const t = x && (await api('GET', 'transactions', null, `?month=${x.date.slice(0, 7)}`)).find((p) => p.id === id);
   if (t) txSheet(t); else await refresh();
+}
+/** The user's own date and amount for the next salary. */
+function paydaySheet() {
+  const f = S.check.forecast, cur = S.data.user.currency, last = iso(new Date(Date.now() + 61 * 864e5));
+  openSheet(tr`<form>${head(tr`Correct salary`)}<p class="soft small">Your date and amount are used until this salary arrives, then repeat every month.</p>${f.salary.length > 1 ? tr`<p class="soft small">This is your main salary. The other ones you picked are still added.</p>` : ''}
+    <div class="two"><label class="field">Amount in ${esc(cur)}<input name="amount" inputmode="decimal" autocomplete="off" maxlength="12" required value="${(f.amount / 100).toFixed(2)}"></label>
+      <label class="field">Next salary on<input name="date" type="date" required min="${today()}" max="${last}" value="${f.date < today() ? today() : f.date}"></label></div>
+    <p class="small soft">Your forecast and “Can I afford it?” use these numbers.</p>
+    <p class="error" role="alert"></p><button class="btn" type="submit">Save</button>${f.edited ? tr`<button type="button" class="btn quiet" data-forget>Use the app’s estimate</button>` : ''}</form>`);
+  const form = $('form', sheet), done = async (text) => { sheet.close(); await refresh(); toast(text); };
+  onSubmit(form, async (x) => { await api('PUT', 'payday', { amount: Math.abs(toCents(x.amount)) || null, date: x.date, today: today() }); await done(tr`Forecast updated`); });
+  const forget = $('[data-forget]', form);
+  if (forget) forget.onclick = () => attempt(async () => { await api('DELETE', 'payday', {}); await done(tr`The app’s estimate is back`); });
 }
 async function salarySheet() {
   const list = await api('GET', 'salary', null, `?today=${today()}`), cur = S.data.user.currency;
@@ -1176,6 +1189,7 @@ app.addEventListener('click', (e) => {
   else if (d.analysis) attempt(() => analysisSheet(d.analysis));
   else if (d.advice) attempt(() => adviceSheet(d.advice));
   else if ('salary' in d) attempt(salarySheet);
+  else if ('payday' in d) paydaySheet();
   else if ('afford' in d) affordSheet();
   else if ('ideas' in d) attempt(openIdeas);
   else if (d.dropidea) { b.disabled = true; attempt(async () => { try { await api('DELETE', 'ideas', { id: d.dropidea }); } finally { await openIdeas(); } }); }

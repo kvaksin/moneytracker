@@ -1585,6 +1585,36 @@ test('a bill that comes once: counted until it is paid, never repeated, no part 
   assert.equal((await put({ merchant: 'landlord', amount: 1, date: '2027-01-05', every: 0 })).status, 400);
 });
 
+test('the salary forecast can be corrected and put back', async () => {
+  const a = client('211'), other = client('212'), today = '2026-12-27';
+  await a('POST', 'signup', { username: 'pay.fixer', password: pw }); await other('POST', 'signup', { username: 'pay.other', password: pw });
+  const row = (kind, date, amount, note) => ({ kind, date, amount, currency: 'EUR', note, merchant: note.toLowerCase(), key: `${note}${date}` });
+  await a('POST', 'import', { batch: randomUUID(), rows: ['10', '11', '12'].flatMap((m) => [row('income', `2026-${m}-24`, 300000, 'Payment from Work'), row('expense', `2026-${m}-10`, 90000, 'Landlord')]) });
+  const look = async (day = today) => (await a('GET', 'checkup', null, `today=${day}`)).body.forecast, put = (x) => a('PUT', 'payday', { today, ...x });
+  const start = await look();
+  assert.deepEqual([start.date, start.amount, start.edited, start.billsDue], ['2027-01-22', 300000, false, 90000]);
+
+  assert.equal((await put({ amount: 350000, date: '2027-02-15' })).status, 200);
+  let f = await look();
+  assert.deepEqual([f.date, f.amount, f.edited, f.billsDue], ['2027-02-15', 350000, true, 180000]); // rent comes twice before it
+  assert.equal(f.month.income, 350000); assert.equal(f.now, start.now); // money already received stays as it was
+
+  await put({ amount: 350000, date: '2027-01-02' }); // soon after the last one
+  assert.equal((await look()).date, '2027-01-02');
+  await a('POST', 'import', { batch: randomUUID(), rows: [row('expense', '2027-01-04', 500, 'Kiosk')] });
+  assert.deepEqual([(await look('2027-01-05')).late, (await look('2027-01-05')).edited], [true, true]);
+  await a('POST', 'import', { batch: randomUUID(), rows: [row('income', '2027-01-02', 349000, 'Payment from Work')] });
+  f = await look('2027-01-05');
+  assert.deepEqual([f.date, f.amount], ['2027-02-02', 350000]); // arrived, so the next one is a month later
+
+  assert.equal((await other('PUT', 'payday', { today, amount: 100, date: '2027-01-20' })).status, 400); // nothing to correct yet
+  for (const x of [{ amount: 0, date: '2027-01-20' }, { amount: 5, date: '2026-12-26' }, { amount: 5, date: '2027-04-01' }, { amount: 5 }]) assert.equal((await put(x)).status, 400);
+  await other('DELETE', 'payday', {});
+  assert.equal((await look()).edited, true);
+  await a('DELETE', 'payday', {});
+  assert.deepEqual([(await look()).date, (await look()).amount, (await look()).edited], [start.date, start.amount, false]);
+});
+
 test('a yearly bill counts as a twelfth in a normal month', () => {
   const rows = [];
   for (const m of ['10', '11', '12']) rows.push({ date: `2026-${m}-01`, kind: 'expense', merchant: 'rent', amount: 90000 }, { date: `2026-${m}-24`, kind: 'income', merchant: 'work', amount: 300000 });
