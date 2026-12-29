@@ -153,7 +153,7 @@ function billsCard() {
   const pay = f && !f.late && f.date >= today() ? f : null, before = pay && next.filter((b) => b.date < pay.date);
   const row = (b) => tr`<button class="tx row" data-bill="${list.indexOf(b)}"><span class="grow"><span class="clip" style="display:block">${esc(billName(b))}</span><span class="small soft">${esc(dayName(b.date))}${b.every !== 1 ? ` · ${EVERY[b.every]()}` : ''}${b.added ? tr` · added by you` : b.edited ? tr` · changed by you` : ''}</span></span><b class="num">${money(b.amount)}</b><span class="soft" aria-hidden="true">›</span></button>`;
   const rows = next.map((b) => [b.date, row(b)]);
-  if (pay && next.some((b) => b.date >= pay.date)) rows.push([pay.date, tr`<div class="row line payday"><span class="grow">💰 <b>Salary</b><span class="small soft" style="display:block">${esc(dayName(pay.date))}</span></span><b class="num">+${money(pay.amount)}</b></div>`]);
+  if (pay && next.some((b) => b.date >= pay.date)) rows.push([pay.date, tr`<button class="tx row payday" data-payday><span class="grow">💰 <b>Salary</b><span class="small soft" style="display:block">${esc(dayName(pay.date))}${pay.edited ? tr` · changed by you` : ''}</span></span><b class="num">+${money(pay.amount)}</b><span class="soft" aria-hidden="true">›</span></button>`]);
   rows.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
   const first = rows.length > 6 ? 5 : 6; // never hide a single row
   return tr`<section class="card"><div><h2>Upcoming bills</h2><p class="small soft">${list.length ? tr`Payments that repeat, estimated from the last ones. Tap one to change it.` : tr`No regular bills found yet. They show up after two months, or you can add one.`}</p></div>
