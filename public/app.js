@@ -151,7 +151,7 @@ function billsCard() {
   if (!onThisMonth()) return '';
   const missed = list.filter((b) => b.missed), next = list.filter((b) => !b.missed && !b.later), later = list.filter((b) => b.later), add = (l) => l.reduce((n, b) => n + b.amount, 0);
   const pay = f && !f.late && f.date >= today() ? f : null, before = pay && next.filter((b) => b.date < pay.date);
-  const row = (b) => tr`<button class="tx row" data-bill="${list.indexOf(b)}"><span class="grow"><span class="clip" style="display:block">${esc(billName(b))}</span><span class="small soft">${esc(dayName(b.date))}${b.every > 1 ? ` · ${EVERY[b.every]()}` : ''}${b.added ? tr` · added by you` : b.edited ? tr` · changed by you` : ''}</span></span><b class="num">${money(b.amount)}</b><span class="soft" aria-hidden="true">›</span></button>`;
+  const row = (b) => tr`<button class="tx row" data-bill="${list.indexOf(b)}"><span class="grow"><span class="clip" style="display:block">${esc(billName(b))}</span><span class="small soft">${esc(dayName(b.date))}${b.every !== 1 ? ` · ${EVERY[b.every]()}` : ''}${b.added ? tr` · added by you` : b.edited ? tr` · changed by you` : ''}</span></span><b class="num">${money(b.amount)}</b><span class="soft" aria-hidden="true">›</span></button>`;
   const rows = next.map((b) => [b.date, row(b)]);
   if (pay && next.some((b) => b.date >= pay.date)) rows.push([pay.date, tr`<div class="row line payday"><span class="grow">💰 <b>Salary</b><span class="small soft" style="display:block">${esc(dayName(pay.date))}</span></span><b class="num">+${money(pay.amount)}</b></div>`]);
   rows.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
@@ -165,7 +165,7 @@ function billsCard() {
     ${guessList()}
     <button class="btn quiet" data-bill="new">Add a bill</button>${S.data.ai.available ? tr`<button class="btn quiet" data-guess>🔮 Predict other bills with AI</button>` : ''}</section>`;
 }
-const EVERY = { 1: () => tr`every month`, 2: () => tr`every 2 months`, 3: () => tr`every 3 months`, 6: () => tr`every 6 months`, 12: () => tr`every year` };
+const EVERY = { 0: () => tr`once`, 1: () => tr`every month`, 2: () => tr`every 2 months`, 3: () => tr`every 3 months`, 6: () => tr`every 6 months`, 12: () => tr`every year` };
 /** Yearly or uneven bills the AI recognised. The app works out the date and amount. */
 function guessList() {
   const list = S.check.guesses;
@@ -207,7 +207,7 @@ function billSheet(b, guess = null) {
     ${from ? '' : tr`<label class="field">Name<input name="name" maxlength="60" required autocomplete="off" list="shops"></label><datalist id="shops">${shops.map((s) => `<option value="${esc(s)}"></option>`).join('')}</datalist><p class="small soft">Use the name on your bank statement, so the app recognises the payment when it comes.</p>`}
     <div class="two"><label class="field">Amount in ${esc(cur)}<input name="amount" inputmode="decimal" autocomplete="off" maxlength="12" required value="${from ? (from.amount / 100).toFixed(2) : ''}"></label>
       <label class="field">Next payment on<input name="date" type="date" required min="${today()}" max="${last}" value="${start}"></label></div>
-    <label class="field">Comes back<select name="every">${Object.entries(EVERY).map(([n, name]) => `<option value="${n}" ${+n === (from?.every ?? 1) ? 'selected' : ''}>${name()}</option>`).join('')}</select></label>
+    <label class="field">Frequency<select name="every">${Object.entries(EVERY).filter(([n]) => +n || !b || b.added).map(([n, name]) => `<option value="${n}" ${+n === (from?.every ?? 1) ? 'selected' : ''}>${name()}</option>`).join('')}</select></label>
     <p class="small soft">Your forecast and “Can I afford it?” use these numbers.</p>
     <p class="error" role="alert"></p><button class="btn" type="submit">Save</button>
     ${!b ? '' : b.added ? tr`<button type="button" class="btn danger" data-forget>Delete this bill</button>` : tr`${b.edited ? tr`<button type="button" class="btn quiet" data-forget>Use the app’s estimate</button>` : ''}

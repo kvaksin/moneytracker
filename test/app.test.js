@@ -1552,6 +1552,39 @@ test('AI bill predictions: only confirmed names and months are sent, dates and a
   assert.deepEqual((await look()).guesses, []);
 });
 
+test('a bill that comes once: counted until it is paid, never repeated, no part of usual spending', async () => {
+  const a = client('210'), today = '2026-12-27';
+  await a('POST', 'signup', { username: 'bill.once', password: pw });
+  const row = (kind, date, amount, note) => ({ kind, date, amount, currency: 'EUR', note, merchant: note.toLowerCase(), key: `${note}${date}` });
+  const add = (...rows) => a('POST', 'import', { batch: randomUUID(), rows }), put = (x) => a('PUT', 'bills', { today, ...x });
+  await add(...['10', '11', '12'].flatMap((m) => [row('income', `2026-${m}-24`, 300000, 'Payment from Work'), row('expense', `2026-${m}-02`, 90000, 'Landlord')]), row('expense', '2026-12-26', 5000, 'Garage'));
+  const look = async (day = today) => { const c = (await a('GET', 'checkup', null, `today=${day}`)).body; return { f: c.forecast, bills: c.upcoming.filter((b) => b.merchant === 'garage').map((b) => [b.date, b.every, b.missed, b.later]) }; };
+  const start = await look(), bill = { merchant: 'garage', name: 'Garage', isNew: true, amount: 60000, every: 0 };
+
+  assert.equal((await put({ ...bill, date: '2027-01-05' })).status, 200);
+  let c = await look();
+  assert.deepEqual(c.bills, [['2027-01-05', 0, false, false]]); // yesterday's visit did not pay it
+  assert.equal(c.f.billsDue, start.f.billsDue + 60000);
+  assert.deepEqual([c.f.perDay, c.f.month], [start.f.perDay, start.f.month]);
+  assert.deepEqual((await look('2027-01-08')).bills, [['2027-01-05', 0, true, false]]); // date passed, not recorded
+  await put({ merchant: 'garage', amount: 60000, date: '2027-03-05', every: 0 });
+  assert.deepEqual((await look()).bills, [['2027-03-05', 0, false, true]]);
+  await put({ merchant: 'garage', amount: 60000, date: '2027-01-05', every: 0 });
+
+  await add(row('expense', '2027-01-03', 400, 'Garage'));
+  assert.equal((await look('2027-01-04')).bills.length, 1); // too small to be the bill
+  const before = (await look('2027-01-04')).f.perDay;
+  await add(row('expense', '2027-01-04', 61000, 'Garage'));
+  c = await look('2027-01-04');
+  assert.deepEqual(c.bills, []); assert.ok(c.f.perDay <= before); // paid, and not everyday spending
+  assert.deepEqual((await look('2027-02-10')).bills, []);
+
+  assert.equal((await put({ ...bill, date: '2027-02-01' })).status, 200); // the name is free again
+  await add(row('expense', '2027-03-10', 100, 'Kiosk'));
+  assert.deepEqual((await look('2027-03-10')).bills, []); // never recorded: no longer expected
+  assert.equal((await put({ merchant: 'landlord', amount: 1, date: '2027-01-05', every: 0 })).status, 400);
+});
+
 test('a yearly bill counts as a twelfth in a normal month', () => {
   const rows = [];
   for (const m of ['10', '11', '12']) rows.push({ date: `2026-${m}-01`, kind: 'expense', merchant: 'rent', amount: 90000 }, { date: `2026-${m}-24`, kind: 'income', merchant: 'work', amount: 300000 });

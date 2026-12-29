@@ -252,8 +252,10 @@ create table if not exists bills (
   primary key (account_id, merchant, currency),
   check (status <> 'set' or (amount_cents is not null and next_on is not null))
 );
--- How many months apart the bill comes.
-alter table bills add column if not exists every int not null default 1 check (every in (1, 2, 3, 6, 12));
+-- How many months apart the bill comes. 0 is a single payment.
+alter table bills add column if not exists every int not null default 1;
+alter table bills drop constraint if exists bills_every_check;
+alter table bills add constraint bills_every_check check (every in (0, 1, 2, 3, 6, 12));
 
 -- Bills the AI expects: [{ merchant, every, why }]. Dates and amounts are worked out from the payments.
 create table if not exists bill_guesses (
